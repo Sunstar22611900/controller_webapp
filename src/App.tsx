@@ -1,0 +1,742 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  Play,
+  Plug,
+  PlugZap,
+  RefreshCw,
+  Send,
+  Square,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import {
+  isWebSerialSupported,
+  type ModbusLogEntry,
+  WebSerialModbusClient,
+} from './modbus/modbusRtuClient';
+import {
+  BAUD_RATES,
+  type ControllerMode,
+  DUAL_STATUS_MAP,
+  type MonitorSnapshot,
+  parseMonitorRegisters,
+  QUICK_WRITE_PRESETS,
+  SINGLE_STATUS_MAP,
+} from './modbus/registers';
+
+const MAX_LOGS = 200;
+
+export default function App() {
+  const serialSupported = isWebSerialSupported();
+
+  // Connection state
+  const [mode, setMode] = useState<ControllerMode>('dual');
+  const [baudRate, setBaudRate] = useState<number>(19200);
+  const [slaveId, setSlaveId] = useState<number>(1);
+  const [connected, setConnected] = useState<boolean>(false);
+  const [portLabel, setPortLabel] = useState<string>('未連線');
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  // Polling state
+  const [polling, setPolling] = useState<boolean>(false);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(500);
+  const [monitor, setMonitor] = useState<MonitorSnapshot | null>(null);
+  const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
+
+  // Manual 0x03 Read state
+  const [readStartHex, setReadStartHex] = useState<string>('0000');
+  const [readQuantity, setReadQuantity] = useState<number>(10);
+  const [readResult, setReadResult] = useState<{ addr: number; value: number }[]>([]);
+
+  // Manual 0x06 Write state
+  const [writeAddrHex, setWriteAddrHex] = useState<string>('0009');
+  const [writeValue, setWriteValue] = useState<string>('0');
+  const [writeFeedback, setWriteFeedback] = useState<string | null>(null);
+
+  // Logs
+  const [logs, setLogs] = useState<ModbusLogEntry[]>([]);
+
+  const clientRef = useRef<WebSerialModbusClient | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const appendLog = useCallback((entry: ModbusLogEntry) => {
+    setLogs((prev) => {
+      const next = [...prev, entry];
+      return next.length > MAX_LOGS ? next.slice(next.length - MAX_LOGS) : next;
+    });
+  }, []);
+
+  if (!clientRef.current) {
+    clientRef.current = new WebSerialModbusClient(appendLog);
+  }
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    setPolling(false);
+  }, []);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      stopPolling();
+      void clientRef.current?.disconnect();
+    };
+  }, [stopPolling]);
+
+  const handleConnect = async () => {
+    setErrorBanner(null);
+    const client = clientRef.current;
+    if (!client) return;
+
+    try {
+      await client.connect({ baudRate });
+      setConnected(true);
+      setPortLabel(client.getPortLabel());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Ignore user cancelling the browser port picker
+      if (!msg.includes('No port selected')) {
+        setErrorBanner(msg);
+      }
+    }
+  };
+
+  const handleDisconnect = async () => {
+    stopPolling();
+    setErrorBanner(null);
+    await clientRef.current?.disconnect();
+    setConnected(false);
+    setPortLabel('未連線');
+  };
+
+  const pollOnce = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+
+    const quantity = mode === 'dual' ? 6 : 3;
+    const t0 = performance.now();
+    try {
+      const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 1000);
+      const latency = Math.round(performance.now() - t0);
+      setMonitor(parseMonitorRegisters(mode, regs));
+      setStats((s) => ({ ok: s.ok + 1, err: s.err, lastLatencyMs: latency }));
+      setErrorBanner(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStats((s) => ({ ...s, err: s.err + 1 }));
+      setErrorBanner(`輪詢失敗：${msg}`);
+      appendLog({
+        id: Date.now() + Math.random(),
+        timestamp: new Date().toTimeString().slice(0, 8),
+        direction: 'ERR',
+        message: msg,
+      });
+    }
+  }, [mode, slaveId, appendLog]);
+
+  const togglePolling = () => {
+    if (polling) {
+      stopPolling();
+    } else {
+      setPolling(true);
+      void pollOnce();
+      pollTimerRef.current = window.setInterval(() => {
+        void pollOnce();
+      }, pollIntervalMs);
+    }
+  };
+
+  // Restart interval if pollIntervalMs / mode / slaveId changes while polling
+  useEffect(() => {
+    if (!polling) return;
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+    }
+    pollTimerRef.current = window.setInterval(() => {
+      void pollOnce();
+    }, pollIntervalMs);
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [polling, pollIntervalMs, pollOnce]);
+
+  const handleManualRead = async (overrideStart?: number, overrideQty?: number) => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+    setErrorBanner(null);
+
+    const startAddr = overrideStart ?? parseInt(readStartHex, 16);
+    const qty = overrideQty ?? readQuantity;
+
+    if (Number.isNaN(startAddr) || startAddr < 0 || startAddr > 0xffff) {
+      setErrorBanner('起始位址必須為有效的十六進位數 (0000 ~ FFFF)');
+      return;
+    }
+    if (qty < 1 || qty > 125) {
+      setErrorBanner('讀取數量必須介於 1 ~ 125 之間');
+      return;
+    }
+
+    try {
+      const regs = await client.readHoldingRegisters(slaveId, startAddr, qty, 1500);
+      setReadResult(regs.map((value, idx) => ({ addr: startAddr + idx, value })));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`讀取 0x03 失敗：${msg}`);
+    }
+  };
+
+  const handleManualWrite = async () => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+    setErrorBanner(null);
+    setWriteFeedback(null);
+
+    const addr = parseInt(writeAddrHex, 16);
+    const val = parseInt(writeValue, 10);
+
+    if (Number.isNaN(addr) || addr < 0 || addr > 0xffff) {
+      setErrorBanner('寫入位址必須為有效的十六進位數 (0000 ~ FFFF)');
+      return;
+    }
+    if (Number.isNaN(val) || val < 0 || val > 65535) {
+      setErrorBanner('寫入數值必須為 0 ~ 65535 的整數');
+      return;
+    }
+
+    if (mode === 'dual' && addr === 0x000d && val !== 0) {
+      const confirmed = window.confirm(
+        '警告：寫入 000DH 將觸發控制器「恢復出廠設置」並重啟，確定要執行嗎？'
+      );
+      if (!confirmed) return;
+    }
+
+    try {
+      await client.writeSingleRegister(slaveId, addr, val, 1500);
+      setWriteFeedback(
+        `成功寫入 0x${addr.toString(16).toUpperCase().padStart(4, '0')} = ${val}`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`寫入 0x06 失敗：${msg}`);
+    }
+  };
+
+  const statusMap = mode === 'dual' ? DUAL_STATUS_MAP : SINGLE_STATUS_MAP;
+  const statusAInfo =
+    monitor !== null
+      ? statusMap[monitor.statusA] ?? { label: `未知 (${monitor.statusA})`, isError: true }
+      : null;
+  const statusBInfo =
+    monitor?.statusB !== undefined
+      ? statusMap[monitor.statusB] ?? { label: `未知 (${monitor.statusB})`, isError: true }
+      : null;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
+      <div className="max-w-7xl mx-auto space-y-5">
+        {/* Header */}
+        <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400">
+              <Cpu className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-white">
+                SUNSTAR Modbus RTU WebApp
+              </h1>
+              <p className="text-xs text-slate-400">
+                階段一：Web Serial API 硬體通訊 POC（FC 0x03 輪詢 / FC 0x06 寫入）
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Mode switch */}
+            <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setMode('dual')}
+                className={`px-3 py-1.5 rounded-md font-medium transition ${
+                  mode === 'dual'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                雙控制器 (SY-DPCA-*-2)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('single')}
+                className={`px-3 py-1.5 rounded-md font-medium transition ${
+                  mode === 'single'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                單控制器 (SY-DPCA-*-1)
+              </button>
+            </div>
+
+            {/* Web Serial support badge */}
+            {serialSupported ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Web Serial 可用
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                不支援 Web Serial（請改用 Chrome / Edge）
+              </span>
+            )}
+          </div>
+        </header>
+
+        {/* Error Banner */}
+        {errorBanner && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{errorBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="text-xs text-rose-300/80 hover:text-rose-100 underline"
+            >
+              關閉
+            </button>
+          </div>
+        )}
+
+        {/* Connection Bar */}
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
+          <div className="flex flex-wrap items-end gap-4">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">鮑率 (Baud Rate)</label>
+              <select
+                value={baudRate}
+                disabled={connected}
+                onChange={(e) => setBaudRate(Number(e.target.value))}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
+              >
+                {BAUD_RATES.map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate} bps
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">設備位址 (Slave ID)</label>
+              <input
+                type="number"
+                min={1}
+                max={247}
+                value={slaveId}
+                onChange={(e) => setSlaveId(Math.max(1, Math.min(247, Number(e.target.value) || 1)))}
+                className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">輪詢週期</label>
+              <select
+                value={pollIntervalMs}
+                onChange={(e) => setPollIntervalMs(Number(e.target.value))}
+                className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+              >
+                <option value={250}>250 ms</option>
+                <option value={500}>500 ms</option>
+                <option value={1000}>1000 ms</option>
+                <option value={2000}>2000 ms</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!connected ? (
+                <button
+                  type="button"
+                  disabled={!serialSupported}
+                  onClick={() => void handleConnect()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                >
+                  <Plug className="w-4 h-4" />
+                  選擇 USB-RS485 並連線
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnect()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition cursor-pointer"
+                >
+                  <PlugZap className="w-4 h-4" />
+                  斷開連線
+                </button>
+              )}
+            </div>
+
+            <div className="ml-auto flex items-center gap-3 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+                  }`}
+                />
+                {portLabel}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Real-time Monitor Section */}
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-5 h-5 text-sky-400" />
+              <h2 className="text-base font-semibold text-white">
+                即時監控區（0000H ~ {mode === 'dual' ? '0005H' : '0002H'}）
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={togglePolling}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer disabled:opacity-40 ${
+                  polling
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+              >
+                {polling ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {polling ? '停止輪詢' : '開始輪詢'}
+              </button>
+
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={() => void pollOnce()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                單次讀取
+              </button>
+
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={() => void handleManualRead(0x0000, mode === 'dual' ? 40 : 14)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer"
+              >
+                讀取全部暫存器 ({mode === 'dual' ? '40筆' : '14筆'})
+              </button>
+            </div>
+          </div>
+
+          {/* Group Cards */}
+          <div className={`grid gap-4 ${mode === 'dual' ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
+            {/* Group A */}
+            <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-sky-400">
+                  A 組輸出 (0000H ~ 0002H)
+                </span>
+                {statusAInfo && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                      statusAInfo.isError
+                        ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                        : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                    }`}
+                  >
+                    {statusAInfo.label}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg bg-slate-900 p-3">
+                  <div className="text-xs text-slate-400">輸出電流 (0000H)</div>
+                  <div className="text-2xl font-mono font-bold text-white mt-1">
+                    {monitor ? `${monitor.currentAMa}` : '----'}
+                    <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-900 p-3">
+                  <div className="text-xs text-slate-400">輸入信號 (0001H)</div>
+                  <div className="text-2xl font-mono font-bold text-white mt-1">
+                    {monitor ? monitor.signalAPercent.toFixed(1) : '----'}
+                    <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Group B */}
+            {mode === 'dual' && (
+              <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-indigo-400">
+                    B 組輸出 (0003H ~ 0005H)
+                  </span>
+                  {statusBInfo && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                        statusBInfo.isError
+                          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      }`}
+                    >
+                      {statusBInfo.label}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-lg bg-slate-900 p-3">
+                    <div className="text-xs text-slate-400">輸出電流 (0003H)</div>
+                    <div className="text-2xl font-mono font-bold text-white mt-1">
+                      {monitor?.currentBMa !== undefined ? `${monitor.currentBMa}` : '----'}
+                      <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900 p-3">
+                    <div className="text-xs text-slate-400">輸入信號 (0004H)</div>
+                    <div className="text-2xl font-mono font-bold text-white mt-1">
+                      {monitor?.signalBPercent !== undefined
+                        ? monitor.signalBPercent.toFixed(1)
+                        : '----'}
+                      <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Stats footer */}
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 pt-1">
+            <span>
+              成功次數：<strong className="text-emerald-400 font-mono">{stats.ok}</strong>
+            </span>
+            <span>
+              錯誤次數：<strong className="text-rose-400 font-mono">{stats.err}</strong>
+            </span>
+            <span>
+              最近往返延遲：<strong className="text-sky-400 font-mono">{stats.lastLatencyMs} ms</strong>
+            </span>
+            {monitor && <span>最後更新：{monitor.updatedAt}</span>}
+          </div>
+        </section>
+
+        {/* Manual Read (0x03) & Write (0x06) */}
+        <div className="grid lg:grid-cols-2 gap-5">
+          {/* 0x03 Read */}
+          <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+            <h2 className="text-base font-semibold text-white">
+              手動讀取測試 (FC 0x03 Read Holding Registers)
+            </h2>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">起始位址 (Hex)</label>
+                <div className="flex items-center">
+                  <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                    0x
+                  </span>
+                  <input
+                    type="text"
+                    value={readStartHex}
+                    onChange={(e) => setReadStartHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4))}
+                    className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">數量 (1~125)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={125}
+                  value={readQuantity}
+                  onChange={(e) => setReadQuantity(Number(e.target.value) || 1)}
+                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={() => void handleManualRead()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                執行讀取
+              </button>
+            </div>
+
+            {readResult.length > 0 && (
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-800">
+                <table className="w-full text-xs font-mono">
+                  <thead className="bg-slate-950 text-slate-400 sticky top-0">
+                    <tr>
+                      <th className="text-left px-3 py-2">暫存器位址</th>
+                      <th className="text-right px-3 py-2">十進位 (Dec)</th>
+                      <th className="text-right px-3 py-2">十六進位 (Hex)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80">
+                    {readResult.map((row) => (
+                      <tr key={row.addr} className="hover:bg-slate-800/40">
+                        <td className="px-3 py-1.5 text-sky-400">
+                          {row.addr.toString(16).toUpperCase().padStart(4, '0')}H
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-slate-100">{row.value}</td>
+                        <td className="px-3 py-1.5 text-right text-slate-400">
+                          0x{row.value.toString(16).toUpperCase().padStart(4, '0')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* 0x06 Write */}
+          <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+            <h2 className="text-base font-semibold text-white">
+              單一暫存器寫入測試 (FC 0x06 Write Single Register)
+            </h2>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">常用測試暫存器快捷填入</label>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const preset = QUICK_WRITE_PRESETS[Number(e.target.value)];
+                  if (!preset) return;
+                  setWriteAddrHex(preset.addr.toString(16).toUpperCase().padStart(4, '0'));
+                  setWriteValue(String(preset.sampleValue));
+                }}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200"
+              >
+                <option value="">-- 選擇預設暫存器 --</option>
+                {QUICK_WRITE_PRESETS.map((p, idx) => (
+                  <option key={p.addr} value={idx}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">目標位址 (Hex)</label>
+                <div className="flex items-center">
+                  <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                    0x
+                  </span>
+                  <input
+                    type="text"
+                    value={writeAddrHex}
+                    onChange={(e) =>
+                      setWriteAddrHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4))
+                    }
+                    className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">寫入原始值 (0~65535)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={65535}
+                  value={writeValue}
+                  onChange={(e) => setWriteValue(e.target.value)}
+                  className="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={() => void handleManualWrite()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                寫入 (0x06)
+              </button>
+            </div>
+
+            {writeFeedback && (
+              <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
+                {writeFeedback}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Raw RS-485 Console */}
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-slate-400" />
+              <h2 className="text-sm font-semibold text-white">
+                RS-485 原始封包監看 (TX / RX Hex)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLogs([])}
+              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              清除紀錄
+            </button>
+          </div>
+
+          <div className="h-52 overflow-y-auto rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs space-y-1">
+            {logs.length === 0 ? (
+              <div className="text-slate-600">尚無通訊紀錄。請先點擊「選擇 USB-RS485 並連線」。</div>
+            ) : (
+              logs.map((log) => (
+                <div key={log.id} className="flex items-start gap-2">
+                  <span className="text-slate-500 shrink-0">[{log.timestamp}]</span>
+                  <span
+                    className={`shrink-0 font-bold w-10 ${
+                      log.direction === 'TX'
+                        ? 'text-sky-400'
+                        : log.direction === 'RX'
+                        ? 'text-emerald-400'
+                        : log.direction === 'ERR'
+                        ? 'text-rose-400'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    {log.direction}
+                  </span>
+                  <span className="text-slate-200 break-all">{log.message}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
