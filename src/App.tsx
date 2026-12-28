@@ -9,10 +9,13 @@ import {
   PlugZap,
   RefreshCw,
   Send,
+  Sliders,
   Square,
   Terminal,
   Trash2,
+  Wrench,
 } from 'lucide-react';
+import ParameterPanel, { type ParameterBatchItem } from './components/ParameterPanel';
 import {
   isWebSerialSupported,
   type ModbusLogEntry,
@@ -27,10 +30,28 @@ import {
   type MonitorSnapshot,
   parseMonitorRegisters,
   QUICK_WRITE_PRESETS_BY_MODE,
+  type RegisterDefinition,
   SINGLE_STATUS_MAP,
 } from './modbus/registers';
 
 const MAX_LOGS = 200;
+
+function formatTimeWithMs(): string {
+  const now = new Date();
+  return (
+    now.toTimeString().slice(0, 8) +
+    '.' +
+    now.getMilliseconds().toString().padStart(3, '0')
+  );
+}
+
+function confirmFactoryReset(mode: ControllerMode): boolean {
+  const warningMsg =
+    mode === 'dual'
+      ? '警告：寫入 000DH = 5 將觸發雙組控制器「恢復出廠預設」，重置 0003H~0027H 為預設值（通訊位址及鮑率重新送電後生效），確定要執行嗎？'
+      : '警告：寫入 0007H = 5 將觸發單組控制器「恢復出廠預設」，重置 0003H~000DH 為預設值（通訊位址及鮑率也會重置），確定要執行嗎？';
+  return window.confirm(warningMsg);
+}
 
 export default function App() {
   const serialSupported = isWebSerialSupported();
@@ -48,6 +69,15 @@ export default function App() {
   const [pollIntervalMs, setPollIntervalMs] = useState<number>(500);
   const [monitor, setMonitor] = useState<MonitorSnapshot | null>(null);
   const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
+
+  // Tabs & Phase 2 parameter sync state
+  const [activeTab, setActiveTab] = useState<'params' | 'debug'>('params');
+  const [deviceValues, setDeviceValues] = useState<Record<number, number>>({});
+  const [isReadingAll, setIsReadingAll] = useState<boolean>(false);
+  const [writingAddr, setWritingAddr] = useState<number | null>(null);
+  const [isWritingBatch, setIsWritingBatch] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [paramFeedback, setParamFeedback] = useState<string | null>(null);
 
   // Manual 0x03 Read state
   const [readStartHex, setReadStartHex] = useState<string>('0000');
@@ -99,6 +129,9 @@ export default function App() {
     setWriteAddrHex(nextMode === 'dual' ? '0009' : '0006');
     setWriteValue('0');
     setWriteFeedback(null);
+    setDeviceValues({});
+    setLastSyncedAt(null);
+    setParamFeedback(null);
   };
 
   const handleConnect = async () => {
@@ -125,6 +158,9 @@ export default function App() {
     await clientRef.current?.disconnect();
     setConnected(false);
     setPortLabel('未連線');
+    setDeviceValues({});
+    setLastSyncedAt(null);
+    setParamFeedback(null);
   };
 
   const pollOnce = useCallback(async () => {
@@ -227,12 +263,7 @@ export default function App() {
 
     const def = getRegisterDefinition(mode, addr);
     if (def?.isFactoryReset && val === (def.factoryResetValue ?? 5)) {
-      const warningMsg =
-        mode === 'dual'
-          ? '警告：寫入 000DH = 5 將觸發雙組控制器「恢復出廠預設」，重置 0003H~0027H 為預設值（通訊位址及鮑率重新送電後生效），確定要執行嗎？'
-          : '警告：寫入 0007H = 5 將觸發單組控制器「恢復出廠預設」，重置 0003H~000DH 為預設值（通訊位址及鮑率也會重置），確定要執行嗎？';
-      const confirmed = window.confirm(warningMsg);
-      if (!confirmed) return;
+      if (!confirmFactoryReset(mode)) return;
     }
 
     try {
@@ -243,6 +274,116 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorBanner(`寫入 0x06 失敗：${msg}`);
+    }
+  };
+
+  const handleReadAllParams = async () => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setIsReadingAll(true);
+
+    const quantity = mode === 'dual' ? 40 : 14;
+    try {
+      const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 1500);
+      const nextValues: Record<number, number> = {};
+      regs.forEach((value, idx) => {
+        nextValues[idx] = value;
+      });
+      setDeviceValues(nextValues);
+      setLastSyncedAt(formatTimeWithMs());
+      setMonitor(parseMonitorRegisters(mode, regs.slice(0, mode === 'dual' ? 6 : 3)));
+      setParamFeedback(`已成功讀取全部 ${regs.length} 筆暫存器參數`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`讀取全部參數失敗：${msg}`);
+    } finally {
+      setIsReadingAll(false);
+    }
+  };
+
+  const handleWriteParam = async (def: RegisterDefinition, rawValue: number) => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setWritingAddr(def.addr);
+
+    try {
+      await client.writeSingleRegister(slaveId, def.addr, rawValue, 1500);
+      setDeviceValues((prev) => ({ ...prev, [def.addr]: rawValue }));
+      const hexAddr = `${def.addr.toString(16).toUpperCase().padStart(4, '0')}H`;
+      const formatted = formatRegisterValue(def, rawValue);
+      const powerNotice = def.requiresPowerCycle ? '（需重新送電後生效）' : '';
+      setParamFeedback(`已寫入 ${def.name} (${hexAddr}) = ${formatted}${powerNotice}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`寫入 ${def.name} 失敗：${msg}`);
+    } finally {
+      setWritingAddr(null);
+    }
+  };
+
+  const handleWriteBatchParams = async (items: ParameterBatchItem[]) => {
+    const client = clientRef.current;
+    if (!client || !client.connected || items.length === 0) return;
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setIsWritingBatch(true);
+
+    let writtenCount = 0;
+    let hasPowerCycleSetting = false;
+    try {
+      for (const item of items) {
+        await client.writeSingleRegister(slaveId, item.def.addr, item.rawValue, 1500);
+        setDeviceValues((prev) => ({ ...prev, [item.def.addr]: item.rawValue }));
+        writtenCount += 1;
+        if (item.def.requiresPowerCycle) {
+          hasPowerCycleSetting = true;
+        }
+      }
+      const powerNotice = hasPowerCycleSetting ? '（其中含需重新送電後生效之設定）' : '';
+      setParamFeedback(`批次寫入完成，共更新 ${writtenCount} 項參數${powerNotice}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(
+        `批次寫入中斷（已成功 ${writtenCount}/${items.length} 項）：${msg}`
+      );
+    } finally {
+      setIsWritingBatch(false);
+    }
+  };
+
+  const handleFactoryReset = async (def: RegisterDefinition) => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+    if (!confirmFactoryReset(mode)) return;
+
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setWritingAddr(def.addr);
+
+    try {
+      const resetValue = def.factoryResetValue ?? 5;
+      await client.writeSingleRegister(slaveId, def.addr, resetValue, 1500);
+      if (mode === 'dual') {
+        await handleReadAllParams();
+        setParamFeedback(
+          '已執行雙組控制器恢復出廠預設（000DH = 5）並重新讀取參數；若曾修改通訊位址或鮑率需重新送電後生效'
+        );
+      } else {
+        setDeviceValues({});
+        setLastSyncedAt(null);
+        setParamFeedback(
+          '已執行單組控制器恢復出廠預設（0007H = 5）；注意：通訊位址與鮑率也會重置為預設值 (ID: 1, 19200 bps)'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`恢復出廠預設失敗：${msg}`);
+    } finally {
+      setWritingAddr(null);
     }
   };
 
@@ -278,7 +419,7 @@ export default function App() {
                 SUNSTAR Modbus RTU WebApp
               </h1>
               <p className="text-xs text-slate-400">
-                階段一：Web Serial API 硬體通訊 POC（FC 0x03 輪詢 / FC 0x06 寫入）
+                階段二：即時監控、完整參數調校與工程除錯
               </p>
             </div>
           </div>
@@ -563,8 +704,52 @@ export default function App() {
           </div>
         </section>
 
-        {/* Manual Read (0x03) & Write (0x06) */}
-        <div className="grid lg:grid-cols-2 gap-5">
+        {/* Workspace Tabs */}
+        <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('params')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer ${
+              activeTab === 'params'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+            }`}
+          >
+            <Sliders className="w-4 h-4" />
+            參數調校面板
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('debug')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer ${
+              activeTab === 'debug'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+            }`}
+          >
+            <Wrench className="w-4 h-4" />
+            工程讀寫測試 (0x03 / 0x06)
+          </button>
+        </div>
+
+        {activeTab === 'params' ? (
+          <ParameterPanel
+            mode={mode}
+            connected={connected}
+            deviceValues={deviceValues}
+            isReadingAll={isReadingAll}
+            writingAddr={writingAddr}
+            isWritingBatch={isWritingBatch}
+            lastSyncedAt={lastSyncedAt}
+            feedback={paramFeedback}
+            onReadAll={handleReadAllParams}
+            onWriteRegister={handleWriteParam}
+            onWriteBatch={handleWriteBatchParams}
+            onFactoryReset={handleFactoryReset}
+          />
+        ) : (
+          /* Manual Read (0x03) & Write (0x06) */
+          <div className="grid lg:grid-cols-2 gap-5">
           {/* 0x03 Read */}
           <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
             <h2 className="text-base font-semibold text-white">
@@ -778,6 +963,7 @@ export default function App() {
             )}
           </section>
         </div>
+        )}
 
         {/* Raw RS-485 Console */}
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
