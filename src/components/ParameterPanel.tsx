@@ -15,12 +15,13 @@ import {
   downloadProfileJson,
   parseProfileJson,
 } from '../modbus/profile';
+import { type Locale, translate, useI18n } from '../i18n';
 import {
   type ControllerMode,
   type DualControlTopology,
   getDualControlTopology,
+  getLocalizedRegisters,
   getPhysicalRangeLabel,
-  getRegisters,
   physicalStringToRaw,
   rawToPhysicalString,
   type RegisterDefinition,
@@ -87,7 +88,8 @@ function formatDraftFromRaw(def: RegisterDefinition, raw: number): string {
 
 function parseDraftValue(
   def: RegisterDefinition,
-  draft: string | undefined
+  draft: string | undefined,
+  locale: Locale
 ): ParsedDraft {
   if (draft === undefined || draft.trim() === '') {
     return { raw: null, error: null };
@@ -96,13 +98,16 @@ function parseDraftValue(
   if (def.options) {
     const num = Number(draft);
     if (!Number.isInteger(num)) {
-      return { raw: null, error: '無效選項' };
+      return { raw: null, error: translate(locale, 'params.errInvalidOption') };
     }
     if (
       (def.min !== undefined && num < def.min) ||
       (def.max !== undefined && num > def.max)
     ) {
-      return { raw: null, error: '選項超出範圍' };
+      return {
+        raw: null,
+        error: translate(locale, 'params.errOptionOutOfRange'),
+      };
     }
     return { raw: num, error: null };
   }
@@ -110,7 +115,7 @@ function parseDraftValue(
   const trimmed = draft.trim();
   const num = Number(trimmed);
   if (!Number.isFinite(num)) {
-    return { raw: null, error: '請輸入有效數值' };
+    return { raw: null, error: translate(locale, 'params.errInvalidNumber') };
   }
 
   const scale = def.scale ?? 1;
@@ -128,22 +133,27 @@ function parseDraftValue(
     return {
       raw: null,
       error: rangeLabel
-        ? `允許範圍 ${rangeLabel}，且步進單位為 ${stepLabel}`
-        : `數值超出範圍，且步進單位為 ${stepLabel}`,
+        ? translate(locale, 'params.errRangeAndStep', {
+            range: rangeLabel,
+            step: stepLabel,
+          })
+        : translate(locale, 'params.errNoRangeAndStep', { step: stepLabel }),
     };
   }
 
   if (outOfRange) {
     return {
       raw: null,
-      error: rangeLabel ? `允許範圍 ${rangeLabel}` : '數值超出範圍',
+      error: rangeLabel
+        ? translate(locale, 'params.errOutOfRangeRange', { range: rangeLabel })
+        : translate(locale, 'params.errOutOfRangeVal'),
     };
   }
 
   if (!isStepAligned) {
     return {
       raw: null,
-      error: `步進單位為 ${stepLabel}，請輸入有效數值`,
+      error: translate(locale, 'params.errStepUnit', { step: stepLabel }),
     };
   }
 
@@ -177,6 +187,7 @@ function ParameterRow({
   onSliderMove,
   onWriteSingle,
 }: ParameterRowProps) {
+  const { t } = useI18n();
   const effectiveError = parsed.error ?? crossError;
   const isDirty =
     parsed.raw !== null &&
@@ -216,32 +227,39 @@ function ParameterRow({
             <span className="text-sm font-medium text-slate-100">{def.name}</span>
             {def.requiresPowerCycle && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-300">
-                重送電生效
+                {t('params.rowReboot')}
               </span>
             )}
             {isDirty && (
               <span
-                title={deviceRaw === undefined ? '待寫入設定' : '已修改尚未寫入'}
+                title={
+                  deviceRaw === undefined
+                    ? t('params.rowPendingWriteTitle')
+                    : t('params.rowUnsavedTitle')
+                }
                 className="inline-flex items-center gap-1 text-[11px] text-amber-400"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                {deviceRaw === undefined ? '待寫入' : '未儲存'}
+                {deviceRaw === undefined
+                  ? t('params.rowPendingWrite')
+                  : t('params.rowUnsaved')}
               </span>
             )}
           </div>
           <div className="text-[11px] text-slate-400">
             {deviceRaw !== undefined ? (
               <span>
-                目前裝置值：
+                {t('params.rowCurrentValue')}
                 <span className="font-mono text-slate-300">
                   {def.options
-                    ? def.options[deviceRaw] ?? `未定義 (${deviceRaw})`
+                    ? def.options[deviceRaw] ??
+                      t('params.rowUndefinedValue', { raw: deviceRaw })
                     : `${rawToPhysicalString(def, deviceRaw)}${def.unit ? ` ${def.unit}` : ''}`}
                 </span>
                 <span className="text-slate-500 ml-1">(raw: {deviceRaw})</span>
               </span>
             ) : (
-              <span>尚未讀取參數（{def.description}）</span>
+              <span>{t('params.rowNotRead', { desc: def.description })}</span>
             )}
           </div>
         </div>
@@ -253,9 +271,11 @@ function ParameterRow({
               onChange={(e) => onChangeDraft(def.addr, e.target.value)}
               className="min-w-40 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100"
             >
-              <option value="">-- 請先讀取 --</option>
+              <option value="">{t('params.rowSelectPlaceholder')}</option>
               {currentOptionMissing && (
-                <option value={draft}>未定義值 ({draft})</option>
+                <option value={draft}>
+                  {t('params.rowUndefinedOptionShort', { raw: draft })}
+                </option>
               )}
               {Object.entries(def.options).map(([val, label]) => (
                 <option key={val} value={val}>
@@ -326,7 +346,7 @@ function ParameterRow({
             }}
             className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
           >
-            {isWritingThis ? '寫入中...' : '寫入'}
+            {isWritingThis ? t('params.rowWritingBtn') : t('params.rowWriteBtn')}
           </button>
         </div>
       </div>
@@ -334,7 +354,9 @@ function ParameterRow({
       {(effectiveError || (!def.options && rangeLabel)) && (
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-slate-500">
-            {!def.options && rangeLabel ? `範圍：${rangeLabel}` : ''}
+            {!def.options && rangeLabel
+              ? t('params.rowRangePrefix', { range: rangeLabel })
+              : ''}
           </span>
           {effectiveError && (
             <span className="text-rose-400 font-medium">{effectiveError}</span>
@@ -364,6 +386,7 @@ export default function ParameterPanel({
   onWriteBatch,
   onFactoryReset,
 }: ParameterPanelProps) {
+  const { locale, t } = useI18n();
   const [drafts, setDrafts] = useState<Record<number, string>>({});
 
   const prevModeRef = useRef<ControllerMode>(mode);
@@ -387,7 +410,10 @@ export default function ParameterPanel({
     }
   }, [connected, liveSliderWrite, mode]);
 
-  const registers = useMemo(() => getRegisters(mode), [mode]);
+  const registers = useMemo(
+    () => getLocalizedRegisters(mode, locale),
+    [mode, locale]
+  );
 
   // Synchronize drafts on mode switch, clear/disconnect, full read, or per-register write
   useEffect(() => {
@@ -441,10 +467,10 @@ export default function ParameterPanel({
   const parsedMap = useMemo(() => {
     const map: Record<number, ParsedDraft> = {};
     for (const def of editableRegisters) {
-      map[def.addr] = parseDraftValue(def, drafts[def.addr]);
+      map[def.addr] = parseDraftValue(def, drafts[def.addr], locale);
     }
     return map;
-  }, [editableRegisters, drafts]);
+  }, [editableRegisters, drafts, locale]);
 
   const crossErrors = useMemo(() => {
     const errors: Record<number, string> = {};
@@ -462,12 +488,12 @@ export default function ParameterPanel({
       if (minRaw !== null && maxRaw !== null && maxRaw - minRaw < 10) {
         const maxAllowedMin = ((maxRaw - 10) / 100).toFixed(2);
         const minAllowedMax = ((minRaw + 10) / 100).toFixed(2);
-        errors[pair.minAddr] = `最小電流須至少比最大電流小 0.10 A（目前上限 ${maxAllowedMin} A）`;
-        errors[pair.maxAddr] = `最大電流須至少比最小電流大 0.10 A（目前下限 ${minAllowedMax} A）`;
+        errors[pair.minAddr] = t('params.errMinGap', { limit: maxAllowedMin });
+        errors[pair.maxAddr] = t('params.errMaxGap', { limit: minAllowedMax });
       }
     }
     return errors;
-  }, [mode, drafts, parsedMap, deviceValues]);
+  }, [mode, drafts, parsedMap, deviceValues, t]);
 
   const dirtyItems = useMemo<ParameterBatchItem[]>(() => {
     const items: ParameterBatchItem[] = [];
@@ -542,11 +568,11 @@ export default function ParameterPanel({
     const profile = buildControllerProfile(mode, deviceValues, slaveId);
     const count = Object.keys(profile.registers).length;
     if (count === 0) {
-      onProfileError('請先讀取設備參數後再匯出 JSON 設定檔');
+      onProfileError(t('params.errExportReadFirst'));
       return;
     }
     downloadProfileJson(profile);
-    onProfileFeedback(`已匯出 ${count} 項控制器參數設定檔`);
+    onProfileFeedback(t('params.feedbackExportSuccess', { count }));
   };
 
   const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -556,7 +582,7 @@ export default function ParameterPanel({
 
     try {
       const text = await file.text();
-      const result = parseProfileJson(text, mode);
+      const result = parseProfileJson(text, mode, locale);
       clearLiveSliderTimers();
       setDrafts((prev) => {
         const next = { ...prev };
@@ -569,13 +595,18 @@ export default function ParameterPanel({
         return next;
       });
       const skippedNotice =
-        result.skipped > 0 ? `（略過 ${result.skipped} 項無效或唯讀欄位）` : '';
+        result.skipped > 0
+          ? t('params.importSkippedNotice', { skipped: result.skipped })
+          : '';
       onProfileFeedback(
-        `已匯入 ${result.count} 項參數至草稿${skippedNotice}，請檢視後點擊「寫入變更」套用至控制器`
+        t('params.feedbackImportSuccess', {
+          count: result.count,
+          skippedNotice,
+        })
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      onProfileError(`匯入 JSON 失敗：${msg}`);
+      onProfileError(t('params.errImportFailed', { msg }));
     }
   };
 
@@ -644,7 +675,7 @@ export default function ParameterPanel({
         : { max: 0x0008, min: 0x0009, db: 0x000d };
     const aParams = buildParams(aAddrs.max, aAddrs.min, aAddrs.db);
     const channelA: ChannelCurveConfig = {
-      label: mode === 'dual' ? 'A 組' : '輸出曲線',
+      label: mode === 'dual' ? t('curve.groupA') : t('curve.tagSingleLabel'),
       strokeHex: '#38bdf8',
       badgeClassName: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
       saved: aParams.saved,
@@ -673,7 +704,7 @@ export default function ParameterPanel({
 
     const bParams = buildParams(0x001a, 0x001b, 0x001e);
     const channelB: ChannelCurveConfig = {
-      label: 'B 組',
+      label: t('curve.groupB'),
       strokeHex: '#818cf8',
       badgeClassName: 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
       saved: bParams.saved,
@@ -686,7 +717,7 @@ export default function ParameterPanel({
       draftTopology: draftTopo,
       topologyChangedFromSaved: topoChanged,
     };
-  }, [mode, deviceValues, parsedMap]);
+  }, [mode, deviceValues, parsedMap, t]);
 
   const curveAddrs = useMemo(() => {
     const set = new Set<number>(
@@ -766,12 +797,12 @@ export default function ParameterPanel({
             <Sliders className="w-5 h-5 text-sky-400" />
             <div>
               <h2 className="text-base font-semibold text-white">
-                完整參數調校面板（{mode === 'dual' ? '雙控制器 0006H~0027H' : '單控制器 0003H~000DH'}）
+                {mode === 'dual' ? t('params.titleDual') : t('params.titleSingle')}
               </h2>
               <p className="text-xs text-slate-400">
                 {lastSyncedAt
-                  ? `已同步控制器參數（最後讀取：${lastSyncedAt}）`
-                  : '請先點擊「讀取全部參數」以載入目前控制器設定值，或匯入 JSON 設定檔'}
+                  ? t('params.syncedAt', { time: lastSyncedAt })
+                  : t('params.syncPrompt')}
               </p>
             </div>
           </div>
@@ -784,7 +815,7 @@ export default function ParameterPanel({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
               <Download className="w-4 h-4" />
-              {isReadingAll ? '讀取中...' : '讀取全部參數'}
+              {isReadingAll ? t('params.readingBtn') : t('params.readAllBtn')}
             </button>
 
             <button
@@ -794,7 +825,9 @@ export default function ParameterPanel({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
               <Upload className="w-4 h-4" />
-              {isWritingBatch ? '批次寫入中...' : `寫入變更 (${dirtyItems.length})`}
+              {isWritingBatch
+                ? t('params.writingBatchBtn')
+                : t('params.writeChangesBtn', { count: dirtyItems.length })}
             </button>
 
             <button
@@ -804,7 +837,7 @@ export default function ParameterPanel({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
             >
               <RotateCcw className="w-4 h-4" />
-              放棄變更
+              {t('params.discardBtn')}
             </button>
 
             <div className="h-6 w-px bg-slate-800 hidden sm:block" />
@@ -812,12 +845,16 @@ export default function ParameterPanel({
             <button
               type="button"
               disabled={!hasSyncedValues || busy}
-              title={hasSyncedValues ? '將目前已讀取之參數匯出為 JSON 設定檔' : '請先讀取設備參數'}
+              title={
+                hasSyncedValues
+                  ? t('params.exportJsonTitleReady')
+                  : t('params.exportJsonTitleEmpty')
+              }
               onClick={handleExportProfile}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
             >
               <FileDown className="w-4 h-4" />
-              匯出 JSON
+              {t('params.exportJsonBtn')}
             </button>
 
             <button
@@ -827,7 +864,7 @@ export default function ParameterPanel({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
             >
               <FileUp className="w-4 h-4" />
-              匯入 JSON
+              {t('params.importJsonBtn')}
             </button>
             <input
               ref={fileInputRef}
@@ -851,7 +888,7 @@ export default function ParameterPanel({
       <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">
-            {mode === 'dual' ? '系統與通訊設定' : '系統與控制設定'}
+            {mode === 'dual' ? t('params.sysCommTitle') : t('params.sysCtrlTitle')}
           </h3>
           <div className="flex flex-wrap items-center gap-4">
             <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
@@ -861,10 +898,10 @@ export default function ParameterPanel({
                 onChange={(e) => onToggleLiveSliderWrite(e.target.checked)}
                 className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
               />
-              <span>485 滑桿即時寫入 (150ms)</span>
+              <span>{t('params.liveSlider150ms')}</span>
             </label>
             <span className="text-xs text-slate-400">
-              透過 RS485 變更之參數會直接儲存至控制器
+              {t('params.autoSaveNote')}
             </span>
           </div>
         </div>
@@ -891,7 +928,7 @@ export default function ParameterPanel({
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-medium transition shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              恢復出廠預設 ({formatAddrHex(factoryResetDef.addr)})
+              {t('params.factoryResetBtn', { addr: formatAddrHex(factoryResetDef.addr) })}
             </button>
           </div>
         )}
@@ -918,7 +955,7 @@ export default function ParameterPanel({
             <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-sky-400">
-                  A 組輸出參數 (000EH ~ 0017H)
+                  {t('params.groupAOutput')}
                 </h3>
                 <Save className="w-4 h-4 text-slate-500" />
               </div>
@@ -928,7 +965,7 @@ export default function ParameterPanel({
             <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-indigo-400">
-                  B 組輸出參數 (0018H ~ 0021H)
+                  {t('params.groupBOutput')}
                 </h3>
                 <Save className="w-4 h-4 text-slate-500" />
               </div>
@@ -939,15 +976,19 @@ export default function ParameterPanel({
           {/* PID Feedback Parameters */}
           <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
             <h3 className="text-sm font-semibold text-white">
-              PID 反饋參數 (0022H ~ 0027H)
+              {t('params.pidTitle')}
             </h3>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-sky-400">A 組反饋 PID</div>
+                <div className="text-xs font-semibold text-sky-400">
+                  {t('params.pidA')}
+                </div>
                 <div className="space-y-2">{renderRows(pidARegs)}</div>
               </div>
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-indigo-400">B 組反饋 PID</div>
+                <div className="text-xs font-semibold text-indigo-400">
+                  {t('params.pidB')}
+                </div>
                 <div className="space-y-2">{renderRows(pidBRegs)}</div>
               </div>
             </div>
@@ -957,7 +998,7 @@ export default function ParameterPanel({
         /* Single Controller Output Parameters */
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
           <h3 className="text-sm font-semibold text-sky-400">
-            輸出參數 (0008H ~ 000DH)
+            {t('params.singleOutputTitle')}
           </h3>
           <div className="grid gap-2.5 md:grid-cols-2">{renderRows(outputRegs)}</div>
         </section>

@@ -6,6 +6,7 @@ import {
   RotateCcw,
   TrendingUp,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import {
   type ControllerMode,
   type DualControlTopology,
@@ -64,18 +65,18 @@ const Y_TICKS = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
 
 const TOPOLOGY_META: Record<
   DualControlTopology,
-  { badge: string; badgeClass: string }
+  { badgeKey: 'curve.badgeMode1' | 'curve.badgeMode2' | 'curve.badgeMode3'; badgeClass: string }
 > = {
   mode1: {
-    badge: 'MODE 1 · 單組輸出',
+    badgeKey: 'curve.badgeMode1',
     badgeClass: 'bg-slate-800 border-slate-700 text-slate-300',
   },
   mode2: {
-    badge: 'MODE 2 · 雙組獨立',
+    badgeKey: 'curve.badgeMode2',
     badgeClass: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
   },
   mode3: {
-    badge: 'MODE 3 · 單訊號雙組連動',
+    badgeKey: 'curve.badgeMode3',
     badgeClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
   },
 };
@@ -152,6 +153,7 @@ export default function StaticCurveChart({
   onApplyCurve,
   onResetCurve,
 }: StaticCurveChartProps) {
+  const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [expanded, setExpanded] = useState<boolean>(true);
   const isExpanded = embedded || expanded;
@@ -357,14 +359,21 @@ export default function StaticCurveChart({
     if (dragging.handle === 'min') {
       return {
         color: config.strokeHex,
-        text: `${config.label} 起跳點：死區 ${active.deadbandPct}% · ${active.minA.toFixed(2)} A`,
+        text: t('curve.draggingStart', {
+          label: config.label,
+          deadband: active.deadbandPct,
+          minA: active.minA.toFixed(2),
+        }),
       };
     }
     return {
       color: config.strokeHex,
-      text: `${config.label} 滿載點：${active.maxA.toFixed(2)} A`,
+      text: t('curve.draggingMax', {
+        label: config.label,
+        maxA: active.maxA.toFixed(2),
+      }),
     };
-  }, [dragging, channelA, channelB]);
+  }, [dragging, channelA, channelB, t]);
 
   const topologyMeta = TOPOLOGY_META[effectiveTopology];
 
@@ -375,23 +384,23 @@ export default function StaticCurveChart({
         <div className="flex flex-wrap items-center gap-2">
           <TrendingUp className="w-4 h-4 text-sky-400" />
           <h3 className="text-sm font-semibold text-white">
-            靜態特性曲線（輸入信號 vs. 輸出電流）
+            {t('curve.title')}
           </h3>
           {mode === 'dual' && hasAnyCurveData && (
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${topologyMeta.badgeClass}`}
             >
-              {topologyMeta.badge}
+              {t(topologyMeta.badgeKey)}
             </span>
           )}
           {topologyChangedFromSaved && (
             <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
-              模式預覽尚未寫入
+              {t('curve.modePreviewUnsaved')}
             </span>
           )}
           {hasAnyComparison && (
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
-              虛線：目前裝置 ｜ 實線：編輯草稿
+              {t('curve.legendCompare')}
             </span>
           )}
         </div>
@@ -408,7 +417,9 @@ export default function StaticCurveChart({
             hoverPct !== null &&
             hasAnyCurveData && (
               <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono">
-                <span className="text-slate-400">輸入 {hoverPct}%</span>
+                <span className="text-slate-400">
+                  {t('curve.hoverInput', { pct: hoverPct })}
+                </span>
                 {visibleChannels.map(({ key, config }) => {
                   const active = config.draft ?? config.saved;
                   if (!active) return null;
@@ -438,7 +449,7 @@ export default function StaticCurveChart({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <Check className="w-3.5 h-3.5" />
-                套用曲線設定
+                {t('curve.applyBtn')}
                 {pendingCurveChangesCount > 0 ? ` (${pendingCurveChangesCount})` : ''}
               </button>
 
@@ -450,7 +461,7 @@ export default function StaticCurveChart({
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs transition cursor-pointer disabled:cursor-not-allowed"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  還原
+                  {t('curve.resetBtn')}
                 </button>
               )}
             </>
@@ -467,7 +478,7 @@ export default function StaticCurveChart({
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
-                A 組
+                {t('curve.groupA')}
               </button>
               <button
                 type="button"
@@ -478,7 +489,7 @@ export default function StaticCurveChart({
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
-                B 組
+                {t('curve.groupB')}
               </button>
             </div>
           )}
@@ -493,12 +504,12 @@ export default function StaticCurveChart({
               {expanded ? (
                 <>
                   <ChevronUp className="w-3.5 h-3.5" />
-                  收合
+                  {t('curve.collapse')}
                 </>
               ) : (
                 <>
                   <ChevronDown className="w-3.5 h-3.5" />
-                  展開
+                  {t('curve.expand')}
                 </>
               )}
             </button>
@@ -510,7 +521,7 @@ export default function StaticCurveChart({
         <>
           {!hasAnyCurveData ? (
             <div className="h-40 flex items-center justify-center rounded-lg border border-dashed border-slate-800 bg-slate-950/50 text-xs text-slate-500">
-              請先點擊「讀取全部參數」或匯入設定檔以顯示並拖曳特性曲線
+              {t('curve.emptyPrompt')}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -616,7 +627,7 @@ export default function StaticCurveChart({
                       fill="#94a3b8"
                       fontSize="10"
                     >
-                      50% 中立點
+                      {t('curve.neutral50')}
                     </text>
                   )}
 
@@ -769,24 +780,27 @@ export default function StaticCurveChart({
                         {rangeLabel}
                       </span>
                       <span className="font-mono">
-                        死區 {active.deadbandPct}% · 最小 {active.minA.toFixed(2)} A · 最大{' '}
-                        {active.maxA.toFixed(2)} A
+                        {t('curve.tagSummary', {
+                          deadband: active.deadbandPct,
+                          minA: active.minA.toFixed(2),
+                          maxA: active.maxA.toFixed(2),
+                        })}
                       </span>
                       {isEdited && (
-                        <span className="text-[11px] text-amber-300">(未套用)</span>
+                        <span className="text-[11px] text-amber-300">
+                          {t('curve.tagUnapplied')}
+                        </span>
                       )}
                     </div>
                   );
                 })}
                 {mode === 'dual' && effectiveTopology === 'mode1' && (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/70 text-slate-400">
-                    B 組：目前設為無輸出 (MODE 1)
+                    {t('curve.tagBMode1Disabled')}
                   </span>
                 )}
                 <span className="ml-auto text-[11px] text-slate-400">
-                  {embedded
-                    ? '可直接拖動圓點調整死區與最小／最大電流'
-                    : '拖動圓點可調整死區與最小／最大電流，完成後點擊「套用曲線設定」'}
+                  {embedded ? t('curve.hintEmbedded') : t('curve.hintStandalone')}
                 </span>
               </div>
             </div>

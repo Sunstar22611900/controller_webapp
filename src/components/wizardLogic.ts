@@ -1,7 +1,8 @@
+import { type Locale, translate, type TranslationKey } from '../i18n';
 import {
   type ControllerMode,
+  getLocalizedRegisterDefinition,
   getPhysicalRangeLabel,
-  getRegisterDefinition,
 } from '../modbus/registers';
 
 export type WizardStepId =
@@ -62,37 +63,37 @@ export const WIZARD_ZERO_DEFAULTS: Record<ControllerMode, Record<number, number>
   },
 };
 
-const STEP_TITLES: Record<WizardStepId, string> = {
-  model: '步驟 1：選擇控制器型號',
-  connect: '步驟 2：建立 Modbus RTU 連線',
-  s_signal: '單組設定：輸入信號選擇',
-  s_limits: '單組設定：輸出電流與指令死區',
-  s_ramp: '單組設定：電流上升與下降斜率',
-  d_mode: '雙組設定：選擇操作模式',
-  '5_1g': '模式一：A 組輸入信號選擇',
-  '5s_1g': '模式一：第 1 組類比信號類型',
-  '6_1g': '模式一：A 組反饋信號選擇',
-  '6_1g_sig1': '模式一：反饋信號 1 類型',
-  '6_1g_sig2': '模式一：反饋信號 2 類型',
-  '7_1g_no_fb': '模式一：A 組輸出參數設定',
-  '7_1g_fb': '模式一：A 組 PWM 頻率設定',
-  '6_2g_indep': '模式二：A 組輸入信號選擇',
-  '6_2g_link': '模式三：共用輸入信號選擇',
-  '6s_2g': '第 1 組類比信號類型',
-  '7_2g_indep': '模式二：B 組輸入信號選擇',
-  '7s1_2g': '模式二：第 1 組類比信號類型',
-  '7s2_2g': '模式二：第 2 組類比信號類型',
-  '8_2g': 'A 組反饋信號選擇',
-  '8_2g_sig1': 'A 組反饋：信號 1 類型',
-  '8_2g_sig2': 'A 組反饋：信號 2 類型',
-  '9_2g_no_a_fb': 'A 組輸出參數設定',
-  '9_2g_a_fb': 'A 組 PWM 頻率設定',
-  '10_2g': 'B 組反饋信號選擇',
-  '10_2g_sig1': 'B 組反饋：信號 1 類型',
-  '10_2g_sig2': 'B 組反饋：信號 2 類型',
-  '11_2g_no_b_fb': 'B 組輸出參數設定',
-  '11_2g_b_fb': 'B 組 PWM 頻率設定',
-  review: '設定摘要確認與套用',
+const STEP_TITLE_KEYS: Record<WizardStepId, TranslationKey> = {
+  model: 'wizard.step.model',
+  connect: 'wizard.step.connect',
+  s_signal: 'wizard.step.s_signal',
+  s_limits: 'wizard.step.s_limits',
+  s_ramp: 'wizard.step.s_ramp',
+  d_mode: 'wizard.step.d_mode',
+  '5_1g': 'wizard.step.5_1g',
+  '5s_1g': 'wizard.step.5s_1g',
+  '6_1g': 'wizard.step.6_1g',
+  '6_1g_sig1': 'wizard.step.6_1g_sig1',
+  '6_1g_sig2': 'wizard.step.6_1g_sig2',
+  '7_1g_no_fb': 'wizard.step.7_1g_no_fb',
+  '7_1g_fb': 'wizard.step.7_1g_fb',
+  '6_2g_indep': 'wizard.step.6_2g_indep',
+  '6_2g_link': 'wizard.step.6_2g_link',
+  '6s_2g': 'wizard.step.6s_2g',
+  '7_2g_indep': 'wizard.step.7_2g_indep',
+  '7s1_2g': 'wizard.step.7s1_2g',
+  '7s2_2g': 'wizard.step.7s2_2g',
+  '8_2g': 'wizard.step.8_2g',
+  '8_2g_sig1': 'wizard.step.8_2g_sig1',
+  '8_2g_sig2': 'wizard.step.8_2g_sig2',
+  '9_2g_no_a_fb': 'wizard.step.9_2g_no_a_fb',
+  '9_2g_a_fb': 'wizard.step.9_2g_a_fb',
+  '10_2g': 'wizard.step.10_2g',
+  '10_2g_sig1': 'wizard.step.10_2g_sig1',
+  '10_2g_sig2': 'wizard.step.10_2g_sig2',
+  '11_2g_no_b_fb': 'wizard.step.11_2g_no_b_fb',
+  '11_2g_b_fb': 'wizard.step.11_2g_b_fb',
+  review: 'wizard.step.review',
 };
 
 const STEP_REGISTERS: Record<WizardStepId, readonly number[]> = {
@@ -156,8 +157,11 @@ const CURVE_STEPS = new Set<WizardStepId>([
   '11_2g_no_b_fb',
 ]);
 
-export function getWizardStepTitle(stepId: WizardStepId): string {
-  return STEP_TITLES[stepId];
+export function getWizardStepTitle(
+  stepId: WizardStepId,
+  locale: Locale = 'zh-TW'
+): string {
+  return translate(locale, STEP_TITLE_KEYS[stepId]);
 }
 
 export function getStepRegisterAddrs(stepId: WizardStepId): readonly number[] {
@@ -195,13 +199,14 @@ export function inferDualCombinedMode(
 export function getFilteredStepOptions(
   stepId: WizardStepId,
   mode: ControllerMode,
-  params: Record<number, number>
+  params: Record<number, number>,
+  locale: Locale = 'zh-TW'
 ): { validEntries: Array<[number, string]>; excludedCount: number } {
   const addr = STEP_REGISTERS[stepId][0];
   if (addr === undefined) {
     return { validEntries: [], excludedCount: 0 };
   }
-  const def = getRegisterDefinition(mode, addr);
+  const def = getLocalizedRegisterDefinition(mode, addr, locale);
   if (!def?.options) {
     return { validEntries: [], excludedCount: 0 };
   }
@@ -327,24 +332,25 @@ export function validateWizardStepInputs(
   stepId: WizardStepId,
   mode: ControllerMode,
   drafts: Record<number, string>,
-  params: Record<number, number>
+  params: Record<number, number>,
+  locale: Locale = 'zh-TW'
 ): { parsedRaw: Record<number, number>; errors: Record<number, string> } {
   const addrs = STEP_REGISTERS[stepId];
   const parsedRaw: Record<number, number> = {};
   const errors: Record<number, string> = {};
 
   for (const addr of addrs) {
-    const def = getRegisterDefinition(mode, addr);
+    const def = getLocalizedRegisterDefinition(mode, addr, locale);
     if (!def) continue;
     const rawStr = (drafts[addr] ?? '').trim();
     if (rawStr === '') {
-      errors[addr] = '請輸入數值';
+      errors[addr] = translate(locale, 'wizard.errEmptyInput');
       continue;
     }
 
     const num = Number(rawStr);
     if (!Number.isFinite(num)) {
-      errors[addr] = '請輸入有效數值';
+      errors[addr] = translate(locale, 'params.errInvalidNumber');
       continue;
     }
 
@@ -361,16 +367,23 @@ export function validateWizardStepInputs(
 
     if (outOfRange && !isStepAligned) {
       errors[addr] = rangeLabel
-        ? `允許範圍 ${rangeLabel}，且步進單位為 ${stepLabel}`
-        : `數值超出範圍，且步進單位為 ${stepLabel}`;
+        ? translate(locale, 'params.errRangeAndStep', {
+            range: rangeLabel,
+            step: stepLabel,
+          })
+        : translate(locale, 'params.errNoRangeAndStep', { step: stepLabel });
       continue;
     }
     if (outOfRange) {
-      errors[addr] = rangeLabel ? `允許範圍 ${rangeLabel}` : '數值超出範圍';
+      errors[addr] = rangeLabel
+        ? translate(locale, 'params.errOutOfRangeRange', { range: rangeLabel })
+        : translate(locale, 'params.errOutOfRangeVal');
       continue;
     }
     if (!isStepAligned) {
-      errors[addr] = `步進單位為 ${stepLabel}，請輸入有效數值`;
+      errors[addr] = translate(locale, 'params.errStepUnit', {
+        step: stepLabel,
+      });
       continue;
     }
 
@@ -393,10 +406,14 @@ export function validateWizardStepInputs(
       const maxAllowedMin = ((maxRaw - 10) / 100).toFixed(2);
       const minAllowedMax = ((minRaw + 10) / 100).toFixed(2);
       if (addrs.includes(pair.minAddr)) {
-        errors[pair.minAddr] = `最小電流須至少比最大電流小 0.10 A（上限 ${maxAllowedMin} A）`;
+        errors[pair.minAddr] = translate(locale, 'wizard.errWizardMinGap', {
+          limit: maxAllowedMin,
+        });
       }
       if (addrs.includes(pair.maxAddr)) {
-        errors[pair.maxAddr] = `最大電流須至少比最小電流大 0.10 A（下限 ${minAllowedMax} A）`;
+        errors[pair.maxAddr] = translate(locale, 'wizard.errWizardMaxGap', {
+          limit: minAllowedMax,
+        });
       }
     }
   }

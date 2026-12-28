@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 
 interface DualRangeSliderProps {
   minRaw: number;
@@ -22,6 +23,7 @@ export default function DualRangeSlider({
   onChangePreview,
   onCommit,
 }: DualRangeSliderProps) {
+  const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const activeThumbRef = useRef<'min' | 'max' | null>(null);
   const latestRawRef = useRef<number>(0);
@@ -155,7 +157,7 @@ export default function DualRangeSlider({
       <div className="relative h-1.5 w-full rounded-full bg-slate-800">
         {/* 1.00 A (min current hard cap) reference tick */}
         <div
-          title="最小電流上限 1.00 A"
+          title={t('slider.minTickTitle')}
           style={{ left: `${(MIN_CURRENT_HARD_MAX / TOTAL_RAW_MAX) * 100}%` }}
           className="absolute -top-0.5 h-2.5 w-px bg-slate-600/80"
         />
@@ -175,7 +177,7 @@ export default function DualRangeSlider({
         role="slider"
         tabIndex={disabled ? -1 : 0}
         data-thumb="min"
-        aria-label="最小輸出電流"
+        aria-label={t('slider.minAria')}
         aria-valuemin={0}
         aria-valuemax={minUpperBound}
         aria-valuenow={safeMin}
@@ -195,7 +197,7 @@ export default function DualRangeSlider({
         role="slider"
         tabIndex={disabled ? -1 : 0}
         data-thumb="max"
-        aria-label="最大輸出電流"
+        aria-label={t('slider.maxAria')}
         aria-valuemin={maxLowerBound}
         aria-valuemax={TOTAL_RAW_MAX}
         aria-valuenow={safeMax}

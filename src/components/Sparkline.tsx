@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useI18n } from '../i18n';
 
 export interface SparklinePoint {
   ts: number;
@@ -35,8 +36,10 @@ export default function Sparkline({
   strokeClassName = 'text-sky-400',
   gradientId,
   height = 48,
-  emptyLabel = '尚無波形紀錄',
+  emptyLabel,
 }: SparklineProps) {
+  const { t } = useI18n();
+  const resolvedEmptyLabel = emptyLabel ?? t('spark.empty');
   const chart = useMemo(() => {
     if (points.length === 0) return null;
 
@@ -150,7 +153,7 @@ export default function Sparkline({
         style={{ height }}
         className="mt-2 flex items-center justify-center rounded border border-dashed border-slate-800/80 text-[11px] text-slate-500"
       >
-        {emptyLabel}
+        {resolvedEmptyLabel}
       </div>
     );
   }
@@ -246,7 +249,7 @@ export default function Sparkline({
 
       {chart.noPointsInWindow && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-slate-400">
-          {!isPolling ? '已暫停輪詢' : '等待數據...'}
+          {!isPolling ? t('spark.paused') : t('spark.waiting')}
         </div>
       )}
     </div>

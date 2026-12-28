@@ -11,13 +11,14 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import {
   BAUD_RATES,
   type ControllerMode,
   formatRegisterValue,
+  getLocalizedRegisterDefinition,
+  getLocalizedRegisters,
   getPhysicalRangeLabel,
-  getRegisterDefinition,
-  getRegisters,
   rawToPhysicalString,
 } from '../modbus/registers';
 import { type ParameterBatchItem } from './ParameterPanel';
@@ -61,31 +62,26 @@ interface QuickSetupWizardModalProps {
   ) => Promise<boolean>;
 }
 
-const DUAL_MODE_CARDS: readonly {
-  mode: DualCombinedMode;
-  title: string;
-  subtitle: string;
-  detail: string;
-}[] = [
+const DUAL_MODE_CARDS = [
   {
-    mode: 1,
-    title: '模式一：單組信號 vs. 單組輸出',
-    subtitle: 'MODE 1 · 僅啟用 A 組',
-    detail: '將 B 組設為「無輸出」，僅使用 A 組控制單顆比例閥線圈。',
+    mode: 1 as DualCombinedMode,
+    titleKey: 'wizard.mode1Title' as const,
+    subKey: 'wizard.mode1Sub' as const,
+    descKey: 'wizard.mode1Desc' as const,
   },
   {
-    mode: 2,
-    title: '模式二：雙組獨立信號 vs. 雙組獨立輸出',
-    subtitle: 'MODE 2 · A / B 獨立控制',
-    detail: 'A 組與 B 組各自接收不同的類比或 RS-485 指令獨立輸出。',
+    mode: 2 as DualCombinedMode,
+    titleKey: 'wizard.mode2Title' as const,
+    subKey: 'wizard.mode2Sub' as const,
+    descKey: 'wizard.mode2Desc' as const,
   },
   {
-    mode: 3,
-    title: '模式三：單組信號 vs. 雙組連動輸出',
-    subtitle: 'MODE 3 · 共用單一輸入（50% 中立點）',
-    detail: '以同一輸入信號連動控制 A / B 雙線圈（0~50% B 組、50~100% A 組）。',
+    mode: 3 as DualCombinedMode,
+    titleKey: 'wizard.mode3Title' as const,
+    subKey: 'wizard.mode3Sub' as const,
+    descKey: 'wizard.mode3Desc' as const,
   },
-];
+] as const;
 
 function formatAddrHex(addr: number): string {
   return `${addr.toString(16).toUpperCase().padStart(4, '0')}H`;
@@ -103,6 +99,7 @@ export default function QuickSetupWizardModal({
   onConnectAndRead,
   onApplyWizardParams,
 }: QuickSetupWizardModalProps) {
+  const { locale, t } = useI18n();
   const [step, setStep] = useState<WizardStepId>('model');
   const [stepHistory, setStepHistory] = useState<WizardStepId[]>([]);
   const [selectedMode, setSelectedMode] = useState<ControllerMode>(currentMode);
@@ -169,25 +166,31 @@ export default function QuickSetupWizardModal({
     if (!isNumericStep(step)) {
       return { parsedRaw: {} as Record<number, number>, errors: {} as Record<number, string> };
     }
-    return validateWizardStepInputs(step, selectedMode, stepDrafts, wizardParams);
-  }, [step, selectedMode, stepDrafts, wizardParams]);
+    return validateWizardStepInputs(
+      step,
+      selectedMode,
+      stepDrafts,
+      wizardParams,
+      locale
+    );
+  }, [step, selectedMode, stepDrafts, wizardParams, locale]);
 
   const comboFilterResult = useMemo(() => {
     if (!isComboStep(step)) {
       return { validEntries: [] as Array<[number, string]>, excludedCount: 0 };
     }
-    return getFilteredStepOptions(step, selectedMode, wizardParams);
-  }, [step, selectedMode, wizardParams]);
+    return getFilteredStepOptions(step, selectedMode, wizardParams, locale);
+  }, [step, selectedMode, wizardParams, locale]);
 
   const reviewItems = useMemo(() => {
     if (step !== 'review') return [];
     const list: Array<{
-      def: NonNullable<ReturnType<typeof getRegisterDefinition>>;
+      def: NonNullable<ReturnType<typeof getLocalizedRegisterDefinition>>;
       oldRaw: number | undefined;
       newRaw: number;
     }> = [];
 
-    for (const def of getRegisters(selectedMode)) {
+    for (const def of getLocalizedRegisters(selectedMode, locale)) {
       if (def.access !== 'RW' || def.isFactoryReset) continue;
       if (!modifiedAddrs.has(def.addr)) continue;
       const newRaw = wizardParams[def.addr];
@@ -197,7 +200,7 @@ export default function QuickSetupWizardModal({
       }
     }
     return list;
-  }, [step, selectedMode, modifiedAddrs, wizardParams, initialValues]);
+  }, [step, selectedMode, locale, modifiedAddrs, wizardParams, initialValues]);
 
   // Build curve chart props for output-setting steps
   const curveChartConfig = useMemo(() => {
@@ -245,7 +248,7 @@ export default function QuickSetupWizardModal({
         chartMode: 'single' as ControllerMode,
         topology: 'mode1' as const,
         channelA: buildChannelConfig(
-          '輸出曲線',
+          t('curve.tagSingleLabel'),
           '#38bdf8',
           'bg-sky-500/10 border-sky-500/30 text-sky-300',
           0x0008,
@@ -261,7 +264,7 @@ export default function QuickSetupWizardModal({
         chartMode: 'dual' as ControllerMode,
         topology: 'mode1' as const,
         channelA: buildChannelConfig(
-          'A 組',
+          t('curve.groupA'),
           '#38bdf8',
           'bg-sky-500/10 border-sky-500/30 text-sky-300',
           0x0010,
@@ -278,7 +281,7 @@ export default function QuickSetupWizardModal({
           chartMode: 'dual' as ControllerMode,
           topology: 'mode3' as const,
           channelA: buildChannelConfig(
-            'A 組',
+            t('curve.groupA'),
             '#38bdf8',
             'bg-sky-500/10 border-sky-500/30 text-sky-300',
             0x0010,
@@ -286,7 +289,7 @@ export default function QuickSetupWizardModal({
             0x0014
           ),
           channelB: buildChannelConfig(
-            'B 組',
+            t('curve.groupB'),
             '#818cf8',
             'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
             0x001a,
@@ -299,7 +302,7 @@ export default function QuickSetupWizardModal({
         chartMode: 'single' as ControllerMode,
         topology: 'mode2' as const,
         channelA: buildChannelConfig(
-          'A 組',
+          t('curve.groupA'),
           '#38bdf8',
           'bg-sky-500/10 border-sky-500/30 text-sky-300',
           0x0010,
@@ -316,7 +319,7 @@ export default function QuickSetupWizardModal({
         chartMode: 'dual' as ControllerMode,
         topology: 'mode3' as const,
         channelA: buildChannelConfig(
-          'A 組',
+          t('curve.groupA'),
           '#38bdf8',
           'bg-sky-500/10 border-sky-500/30 text-sky-300',
           0x0010,
@@ -324,7 +327,7 @@ export default function QuickSetupWizardModal({
           0x0014
         ),
         channelB: buildChannelConfig(
-          'B 組',
+          t('curve.groupB'),
           '#818cf8',
           'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
           0x001a,
@@ -335,19 +338,19 @@ export default function QuickSetupWizardModal({
     }
 
     return {
-      chartMode: 'single' as ControllerMode,
-      topology: 'mode2' as const,
       channelA: buildChannelConfig(
-        'B 組',
+        t('curve.groupB'),
         '#818cf8',
         'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
         0x001a,
         0x001b,
         0x001e
       ),
+      chartMode: 'single' as ControllerMode,
+      topology: 'mode2' as const,
       channelB: undefined,
     };
-  }, [step, selectedMode, combinedMode, numericValidation.parsedRaw, wizardParams, initialValues]);
+  }, [step, selectedMode, combinedMode, numericValidation.parsedRaw, wizardParams, initialValues, t]);
 
   if (!open) return null;
 
@@ -364,7 +367,8 @@ export default function QuickSetupWizardModal({
       const { validEntries } = getFilteredStepOptions(
         targetStep,
         selectedMode,
-        nextParams
+        nextParams,
+        locale
       );
       if (addr !== undefined && validEntries.length > 0) {
         const cur = nextParams[addr];
@@ -378,7 +382,7 @@ export default function QuickSetupWizardModal({
       const nextDrafts: Record<number, string> = {};
       const defaults = WIZARD_ZERO_DEFAULTS[selectedMode];
       for (const addr of getStepRegisterAddrs(targetStep)) {
-        const def = getRegisterDefinition(selectedMode, addr);
+        const def = getLocalizedRegisterDefinition(selectedMode, addr, locale);
         if (!def) continue;
         let raw = nextParams[addr];
         const fallback = defaults[addr];
@@ -464,7 +468,7 @@ export default function QuickSetupWizardModal({
 
     if (step === 'connect') {
       if (!connected || syncedMode !== selectedMode) {
-        setStepWarning('請先連接控制器並同步參數才能繼續。');
+        setStepWarning(t('wizard.warnNeedSync'));
         return;
       }
       const next = getNextWizardStep('connect', selectedMode, combinedMode, wizardParams);
@@ -475,7 +479,7 @@ export default function QuickSetupWizardModal({
 
     if (step === 'd_mode') {
       if (combinedMode === 0) {
-        setStepWarning('請先選擇一種操作模式。');
+        setStepWarning(t('wizard.warnSelectMode'));
         return;
       }
       const nextParams = { ...wizardParams };
@@ -494,7 +498,7 @@ export default function QuickSetupWizardModal({
       const addr = getStepRegisterAddrs(step)[0];
       const val = wizardParams[addr] ?? comboFilterResult.validEntries[0]?.[0];
       if (addr === undefined || val === undefined) {
-        setStepWarning('請先選擇一個有效項目。');
+        setStepWarning(t('wizard.warnSelectOption'));
         return;
       }
       const nextParams = { ...wizardParams, [addr]: val };
@@ -514,7 +518,7 @@ export default function QuickSetupWizardModal({
 
     if (isNumericStep(step)) {
       if (Object.keys(numericValidation.errors).length > 0) {
-        setStepWarning('請修正紅色標示欄位的輸入錯誤後再繼續。');
+        setStepWarning(t('wizard.warnFixErrors'));
         return;
       }
       const nextParams = { ...wizardParams };
@@ -550,7 +554,7 @@ export default function QuickSetupWizardModal({
       const next = { ...prev };
       for (const [addr, raw] of updates) {
         if (!stepAddrs.includes(addr)) continue;
-        const def = getRegisterDefinition(selectedMode, addr);
+        const def = getLocalizedRegisterDefinition(selectedMode, addr, locale);
         if (def) next[addr] = rawToPhysicalString(def, raw);
       }
       return next;
@@ -591,7 +595,7 @@ export default function QuickSetupWizardModal({
       if (ok) {
         onClose();
       } else {
-        setStepWarning('寫入控制器時發生錯誤，請檢查上方浮動提示與 RS-485 紀錄。');
+        setStepWarning(t('wizard.warnWriteFailed'));
       }
     } finally {
       setIsApplying(false);
@@ -601,7 +605,7 @@ export default function QuickSetupWizardModal({
   const comboAddr = isComboStep(step) ? getStepRegisterAddrs(step)[0] : undefined;
   const comboDef =
     comboAddr !== undefined
-      ? getRegisterDefinition(selectedMode, comboAddr)
+      ? getLocalizedRegisterDefinition(selectedMode, comboAddr, locale)
       : undefined;
   const numericAddrs = isNumericStep(step) ? getStepRegisterAddrs(step) : [];
 
@@ -627,10 +631,10 @@ export default function QuickSetupWizardModal({
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-sky-400 font-medium">
-                快速設定精靈
+                {t('wizard.headerLabel')}
               </div>
               <h3 id="wizard-modal-title" className="text-base font-semibold text-white">
-                {getWizardStepTitle(step)}
+                {getWizardStepTitle(step, locale)}
               </h3>
             </div>
           </div>
@@ -638,7 +642,7 @@ export default function QuickSetupWizardModal({
             type="button"
             disabled={isConnecting || isApplying}
             onClick={onClose}
-            aria-label="關閉精靈"
+            aria-label={t('wizard.closeAria')}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-40 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -658,19 +662,19 @@ export default function QuickSetupWizardModal({
           {step === 'model' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
-                請選擇您要設定的 SUNSTAR 比例線圈控制器型號：
+                {t('wizard.modelPrompt')}
               </p>
               <div className="grid sm:grid-cols-2 gap-3">
                 {[
                   {
                     id: 'dual' as ControllerMode,
-                    title: '雙控制器 (SY-DPCA-*-2)',
-                    desc: '支援雙比例線圈獨立或連動控制（0000H ~ 0027H，40 筆暫存器）。',
+                    title: t('app.modeDual'),
+                    desc: t('wizard.modelDualDesc'),
                   },
                   {
                     id: 'single' as ControllerMode,
-                    title: '單控制器 (SY-DPCA-*-1)',
-                    desc: '單比例線圈輸出控制（0000H ~ 000DH，14 筆暫存器）。',
+                    title: t('app.modeSingle'),
+                    desc: t('wizard.modelSingleDesc'),
                   },
                 ].map((opt) => {
                   const active = selectedMode === opt.id;
@@ -708,13 +712,13 @@ export default function QuickSetupWizardModal({
           {step === 'connect' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-400">
-                確認鮑率與設備位址後建立 USB-RS485 連線，精靈會自動預讀目前控制器設定作為基準。
+                {t('wizard.connectPrompt')}
               </p>
 
               <div className="grid sm:grid-cols-2 gap-3 rounded-xl bg-slate-950/70 border border-slate-800 p-4">
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    鮑率 (Baud Rate)
+                    {t('conn.baudRate')}
                   </label>
                   <select
                     value={selectedBaud}
@@ -732,7 +736,7 @@ export default function QuickSetupWizardModal({
 
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    設備位址 (Slave ID)
+                    {t('conn.slaveId')}
                   </label>
                   <input
                     type="number"
@@ -754,16 +758,19 @@ export default function QuickSetupWizardModal({
                   <div className="flex items-center gap-2 text-emerald-400 text-xs font-medium">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>
-                      已連線並同步{' '}
-                      {selectedMode === 'dual' ? '雙控制器 (40 筆)' : '單控制器 (14 筆)'}{' '}
-                      參數
+                      {t('wizard.connectSynced', {
+                        modelLabel:
+                          selectedMode === 'dual'
+                            ? t('wizard.connectSyncedDual')
+                            : t('wizard.connectSyncedSingle'),
+                      })}
                     </span>
                   </div>
                 ) : (
                   <div className="text-xs text-slate-400">
                     {connected
-                      ? '序列埠已連線，請點擊右側按鈕讀取目標機型初始參數'
-                      : '尚未連線，請點擊右側按鈕選擇 USB-RS485 序列埠'}
+                      ? t('wizard.connectPortReady')
+                      : t('wizard.connectNotConnected')}
                   </div>
                 )}
 
@@ -779,10 +786,10 @@ export default function QuickSetupWizardModal({
                     <Plug className="w-3.5 h-3.5" />
                   )}
                   {isConnecting
-                    ? '連線與讀取中...'
+                    ? t('wizard.connectingBtn')
                     : connected
-                    ? '重新讀取初始參數'
-                    : '選擇 USB-RS485 並連線'}
+                    ? t('wizard.resyncBtn')
+                    : t('wizard.connectBtn')}
                 </button>
               </div>
             </div>
@@ -792,7 +799,7 @@ export default function QuickSetupWizardModal({
           {step === 'd_mode' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
-                請選擇雙比例控制器的輸出與輸入控制拓樸架構：
+                {t('wizard.dModePrompt')}
               </p>
               <div className="space-y-2.5">
                 {DUAL_MODE_CARDS.map((card) => {
@@ -810,9 +817,9 @@ export default function QuickSetupWizardModal({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <div className="text-sm font-semibold">{card.title}</div>
+                          <div className="text-sm font-semibold">{t(card.titleKey)}</div>
                           <div className="text-[11px] text-sky-400 font-mono mt-0.5">
-                            {card.subtitle}
+                            {t(card.subKey)}
                           </div>
                         </div>
                         {active && (
@@ -821,7 +828,7 @@ export default function QuickSetupWizardModal({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-400 mt-1.5">{card.detail}</p>
+                      <p className="text-xs text-slate-400 mt-1.5">{t(card.descKey)}</p>
                     </button>
                   );
                 })}
@@ -871,8 +878,9 @@ export default function QuickSetupWizardModal({
 
               {comboFilterResult.excludedCount > 0 && (
                 <p className="text-[11px] text-slate-400">
-                  已自動過濾 {comboFilterResult.excludedCount}{' '}
-                  個與先前輸入／反饋衝突的選項，避免重複指派端子。
+                  {t('wizard.excludedOptionsHint', {
+                    count: comboFilterResult.excludedCount,
+                  })}
                 </p>
               )}
             </div>
@@ -883,7 +891,11 @@ export default function QuickSetupWizardModal({
             <div className="space-y-4">
               <div className="grid sm:grid-cols-2 gap-3">
                 {numericAddrs.map((addr) => {
-                  const def = getRegisterDefinition(selectedMode, addr);
+                  const def = getLocalizedRegisterDefinition(
+                    selectedMode,
+                    addr,
+                    locale
+                  );
                   if (!def) return null;
                   const error = numericValidation.errors[addr];
                   const parsedRaw = numericValidation.parsedRaw[addr];
@@ -918,7 +930,7 @@ export default function QuickSetupWizardModal({
                         {isDirty && (
                           <span className="inline-flex items-center gap-1 text-[11px] text-amber-400 shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            已變更
+                            {t('wizard.dirtyBadge')}
                           </span>
                         )}
                       </div>
@@ -957,7 +969,9 @@ export default function QuickSetupWizardModal({
 
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
                         <span className="text-slate-500">
-                          {rangeLabel ? `範圍：${rangeLabel}` : ''}
+                          {rangeLabel
+                            ? t('params.rowRangePrefix', { range: rangeLabel })
+                            : ''}
                         </span>
                         {error && <span className="text-rose-400 font-medium">{error}</span>}
                       </div>
@@ -985,22 +999,22 @@ export default function QuickSetupWizardModal({
           {step === 'review' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-400">
-                以下列出本次快速設定精靈即將寫入控制器的異動項目，確認無誤後點擊「確認並寫入控制器」：
+                {t('wizard.reviewPrompt')}
               </p>
 
               {reviewItems.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
-                  所有參數皆與控制器目前設定一致，無需寫入任何變更。
+                  {t('wizard.reviewEmpty')}
                 </div>
               ) : (
                 <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-800">
                   <table className="w-full text-xs">
                     <thead className="bg-slate-950 text-slate-400 sticky top-0">
                       <tr>
-                        <th className="text-left px-3 py-2 font-mono">位址</th>
-                        <th className="text-left px-3 py-2">參數名稱</th>
-                        <th className="text-right px-3 py-2">原值</th>
-                        <th className="text-right px-3 py-2">新值</th>
+                        <th className="text-left px-3 py-2 font-mono">{t('debug.colAddr')}</th>
+                        <th className="text-left px-3 py-2">{t('debug.colName')}</th>
+                        <th className="text-right px-3 py-2">{t('wizard.reviewColOld')}</th>
+                        <th className="text-right px-3 py-2">{t('wizard.reviewColNew')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/80">
@@ -1012,11 +1026,11 @@ export default function QuickSetupWizardModal({
                           <td className="px-3 py-2 text-slate-200">{def.name}</td>
                           <td className="px-3 py-2 text-right font-mono text-slate-400">
                             {oldRaw !== undefined
-                              ? formatRegisterValue(def, oldRaw)
+                              ? formatRegisterValue(def, oldRaw, locale)
                               : '--'}
                           </td>
                           <td className="px-3 py-2 text-right font-mono font-semibold text-emerald-400">
-                            {formatRegisterValue(def, newRaw)}
+                            {formatRegisterValue(def, newRaw, locale)}
                           </td>
                         </tr>
                       ))}
@@ -1038,7 +1052,7 @@ export default function QuickSetupWizardModal({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              上一步
+              {t('wizard.backBtn')}
             </button>
 
             {step === 'model' && (
@@ -1047,7 +1061,7 @@ export default function QuickSetupWizardModal({
                 onClick={onClose}
                 className="px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-slate-200 transition cursor-pointer"
               >
-                直接進入主畫面
+                {t('wizard.skipToMainBtn')}
               </button>
             )}
           </div>
@@ -1061,10 +1075,10 @@ export default function QuickSetupWizardModal({
             >
               <Check className="w-3.5 h-3.5" />
               {isApplying
-                ? '寫入控制器中...'
+                ? t('wizard.applyingBtn')
                 : reviewItems.length > 0
-                ? `確認並寫入控制器 (${reviewItems.length} 項)`
-                : '完成並關閉'}
+                ? t('wizard.confirmApplyBtn', { count: reviewItems.length })
+                : t('wizard.finishCloseBtn')}
             </button>
           ) : (
             <button
@@ -1073,7 +1087,9 @@ export default function QuickSetupWizardModal({
               onClick={handleNext}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
             >
-              <span>{step === 'model' ? '開始精靈設定' : '下一步'}</span>
+              <span>
+                {step === 'model' ? t('wizard.startWizardBtn') : t('wizard.nextBtn')}
+              </span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}

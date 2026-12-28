@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import {
   type ControllerMode,
-  DUAL_STATUS_MAP,
-  SINGLE_STATUS_MAP,
+  getLocalizedStatusMap,
 } from '../modbus/registers';
 
 export interface MonitorHistorySample {
@@ -28,17 +28,17 @@ interface CsvExportModalProps {
   onClose: () => void;
 }
 
-const WINDOW_OPTIONS: readonly { minutes: ExportWindowMinutes; label: string }[] = [
-  { minutes: 1, label: '最近 1 分鐘' },
-  { minutes: 3, label: '最近 3 分鐘' },
-  { minutes: 5, label: '最近 5 分鐘' },
-];
+const WINDOW_OPTIONS = [
+  { minutes: 1 as ExportWindowMinutes, labelKey: 'csv.range1m' as const },
+  { minutes: 3 as ExportWindowMinutes, labelKey: 'csv.range3m' as const },
+  { minutes: 5 as ExportWindowMinutes, labelKey: 'csv.range5m' as const },
+] as const;
 
-const SCOPE_OPTIONS: readonly { scope: ExportScope; label: string }[] = [
-  { scope: 'A', label: '僅 A 組' },
-  { scope: 'B', label: '僅 B 組' },
-  { scope: 'both', label: 'A + B 兩組' },
-];
+const SCOPE_OPTIONS = [
+  { scope: 'A' as ExportScope, labelKey: 'csv.scopeA' as const },
+  { scope: 'B' as ExportScope, labelKey: 'csv.scopeB' as const },
+  { scope: 'both' as ExportScope, labelKey: 'csv.scopeBoth' as const },
+] as const;
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value);
@@ -48,14 +48,6 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-function resolveStatusLabel(
-  statusMap: Record<number, { label: string; isError: boolean }>,
-  code: number | undefined
-): string {
-  if (code === undefined) return '';
-  return statusMap[code]?.label ?? `未知 (${code})`;
-}
-
 export default function CsvExportModal({
   open,
   mode,
@@ -63,8 +55,17 @@ export default function CsvExportModal({
   samples,
   onClose,
 }: CsvExportModalProps) {
+  const { locale, t } = useI18n();
   const [minutes, setMinutes] = useState<ExportWindowMinutes>(5);
   const [scope, setScope] = useState<ExportScope>(defaultScope);
+
+  const resolveStatusLabel = (
+    statusMap: Record<number, { label: string; isError: boolean }>,
+    code: number | undefined
+  ): string => {
+    if (code === undefined) return '';
+    return statusMap[code]?.label ?? t('conn.statusUnknown', { code });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -99,38 +100,44 @@ export default function CsvExportModal({
 
   const handleDownload = () => {
     if (filteredSamples.length === 0) return;
-    const statusMap = mode === 'dual' ? DUAL_STATUS_MAP : SINGLE_STATUS_MAP;
+    const statusMap = getLocalizedStatusMap(locale);
 
     let headers: string[];
     if (mode === 'single') {
-      headers = ['時間', '輸出電流(mA)', '輸入信號(%)', '狀態碼', '狀態說明'];
+      headers = [
+        t('csv.colTime'),
+        t('csv.colCurrent'),
+        t('csv.colSignal'),
+        t('csv.colStatusCode'),
+        t('csv.colStatusDesc'),
+      ];
     } else if (effectiveScope === 'A') {
       headers = [
-        '時間',
-        'A組輸出電流(mA)',
-        'A組輸入信號(%)',
-        'A組狀態碼',
-        'A組狀態說明',
+        t('csv.colTime'),
+        t('csv.colACurrent'),
+        t('csv.colASignal'),
+        t('csv.colAStatusCode'),
+        t('csv.colAStatusDesc'),
       ];
     } else if (effectiveScope === 'B') {
       headers = [
-        '時間',
-        'B組輸出電流(mA)',
-        'B組輸入信號(%)',
-        'B組狀態碼',
-        'B組狀態說明',
+        t('csv.colTime'),
+        t('csv.colBCurrent'),
+        t('csv.colBSignal'),
+        t('csv.colBStatusCode'),
+        t('csv.colBStatusDesc'),
       ];
     } else {
       headers = [
-        '時間',
-        'A組輸出電流(mA)',
-        'A組輸入信號(%)',
-        'A組狀態碼',
-        'A組狀態說明',
-        'B組輸出電流(mA)',
-        'B組輸入信號(%)',
-        'B組狀態碼',
-        'B組狀態說明',
+        t('csv.colTime'),
+        t('csv.colACurrent'),
+        t('csv.colASignal'),
+        t('csv.colAStatusCode'),
+        t('csv.colAStatusDesc'),
+        t('csv.colBCurrent'),
+        t('csv.colBSignal'),
+        t('csv.colBStatusCode'),
+        t('csv.colBStatusDesc'),
       ];
     }
 
@@ -218,17 +225,17 @@ export default function CsvExportModal({
             </div>
             <div>
               <h3 id="csv-export-title" className="text-base font-semibold text-white">
-                匯出即時監控波形 CSV
+                {t('csv.title')}
               </h3>
               <p className="text-xs text-slate-400">
-                系統背景最多保留最近 5 分鐘監控紀錄
+                {t('csv.subtitle')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="關閉視窗"
+            aria-label={t('csv.closeAria')}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -237,7 +244,7 @@ export default function CsvExportModal({
 
         {/* Time range presets */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-slate-300">匯出時間區間</div>
+          <div className="text-xs font-medium text-slate-300">{t('csv.rangeLabel')}</div>
           <div className="grid grid-cols-3 gap-2">
             {WINDOW_OPTIONS.map((opt) => (
               <button
@@ -250,7 +257,7 @@ export default function CsvExportModal({
                     : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                 }`}
               >
-                {opt.label}
+                {t(opt.labelKey)}
               </button>
             ))}
           </div>
@@ -259,7 +266,7 @@ export default function CsvExportModal({
         {/* Channel scope in dual mode */}
         {mode === 'dual' && (
           <div className="space-y-2">
-            <div className="text-xs font-medium text-slate-300">匯出組別</div>
+            <div className="text-xs font-medium text-slate-300">{t('csv.scopeLabel')}</div>
             <div className="grid grid-cols-3 gap-2">
               {SCOPE_OPTIONS.map((opt) => (
                 <button
@@ -272,7 +279,7 @@ export default function CsvExportModal({
                       : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                   }`}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </button>
               ))}
             </div>
@@ -282,15 +289,15 @@ export default function CsvExportModal({
         {/* Summary box */}
         <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-xs space-y-1.5">
           <div className="flex items-center justify-between text-slate-400">
-            <span>時間範圍</span>
+            <span>{t('csv.timeSpanLabel')}</span>
             <span className="font-mono text-slate-200">
               {startLabel} ~ {endLabel}
             </span>
           </div>
           <div className="flex items-center justify-between text-slate-400">
-            <span>預計匯出筆數</span>
+            <span>{t('csv.countLabel')}</span>
             <span className="font-mono font-semibold text-sky-400">
-              {filteredSamples.length} 筆
+              {t('csv.countUnit', { count: filteredSamples.length })}
             </span>
           </div>
         </div>
@@ -302,7 +309,7 @@ export default function CsvExportModal({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer"
           >
-            取消
+            {t('csv.cancel')}
           </button>
           <button
             type="button"
@@ -311,7 +318,7 @@ export default function CsvExportModal({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" />
-            確認下載 CSV
+            {t('csv.download')}
           </button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { type Locale, translate } from '../i18n';
 import {
   type ControllerMode,
   getRegisterDefinition,
@@ -77,29 +78,39 @@ export function downloadProfileJson(profile: ControllerProfile): void {
 
 export function parseProfileJson(
   text: string,
-  expectedMode: ControllerMode
+  expectedMode: ControllerMode,
+  locale: Locale = 'zh-TW'
 ): ParsedProfileResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('無法解析 JSON 檔案，請確認檔案格式是否正確');
+    throw new Error(translate(locale, 'profile.errParseJson'));
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('設定檔格式錯誤：根節點必須為 JSON 物件');
+    throw new Error(translate(locale, 'profile.errRootObject'));
   }
 
   const obj = parsed as Record<string, unknown>;
   if (obj.mode !== 'dual' && obj.mode !== 'single') {
-    throw new Error('設定檔缺少有效的機型模式 (mode)');
+    throw new Error(translate(locale, 'profile.errMissingMode'));
   }
 
   if (obj.mode !== expectedMode) {
-    const actualLabel = obj.mode === 'dual' ? '雙控制器' : '單控制器';
-    const expectedLabel = expectedMode === 'dual' ? '雙控制器' : '單控制器';
+    const actualLabel = translate(
+      locale,
+      obj.mode === 'dual' ? 'profile.modeDualName' : 'profile.modeSingleName'
+    );
+    const expectedLabel = translate(
+      locale,
+      expectedMode === 'dual' ? 'profile.modeDualName' : 'profile.modeSingleName'
+    );
     throw new Error(
-      `設定檔機型為「${actualLabel}」，與目前「${expectedLabel}」模式不符，請先切換機型模式後再匯入`
+      translate(locale, 'profile.errModeMismatch', {
+        actual: actualLabel,
+        expected: expectedLabel,
+      })
     );
   }
 
@@ -108,7 +119,7 @@ export function parseProfileJson(
     obj.registers === null ||
     Array.isArray(obj.registers)
   ) {
-    throw new Error('設定檔缺少有效的 registers 參數物件');
+    throw new Error(translate(locale, 'profile.errMissingRegisters'));
   }
 
   const values: Record<number, number> = {};
@@ -146,7 +157,7 @@ export function parseProfileJson(
   }
 
   if (count === 0) {
-    throw new Error('設定檔內未包含任何適用於目前機型的有效可寫入參數');
+    throw new Error(translate(locale, 'profile.errNoValidParams'));
   }
 
   return { values, count, skipped };

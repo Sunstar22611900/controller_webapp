@@ -1,3 +1,10 @@
+import { type Locale, translate } from '../i18n';
+import {
+  getLocalizedStatusLabels,
+  getRegisterTranslation,
+  QUICK_WRITE_PRESET_LABELS_BY_LOCALE,
+} from '../i18n/registerTranslations';
+
 export type ControllerMode = 'dual' | 'single';
 
 export type RegisterAccess = 'R' | 'RW';
@@ -618,18 +625,69 @@ export function getRegisterDefinition(
 
 export function formatRegisterValue(
   def: RegisterDefinition | undefined,
-  raw: number
+  raw: number,
+  locale: Locale = 'zh-TW'
 ): string {
   if (!def) {
-    return '超出定義範圍';
+    return translate(locale, 'debug.outOfRange');
   }
   if (def.options) {
-    return def.options[raw] ?? `未定義選項 (${raw})`;
+    return (
+      def.options[raw] ??
+      translate(locale, 'params.rowUndefinedOption', { raw })
+    );
   }
   if (def.formatValue) {
     return def.formatValue(raw);
   }
   return String(raw);
+}
+
+export function localizeRegister(
+  def: RegisterDefinition,
+  mode: ControllerMode,
+  locale: Locale
+): RegisterDefinition {
+  if (locale === 'zh-TW') return def;
+  const entry = getRegisterTranslation(mode, def.addr, locale);
+  if (!entry) return def;
+  return {
+    ...def,
+    name: entry.name,
+    description: entry.description,
+    options: entry.options ?? def.options,
+  };
+}
+
+export function getLocalizedRegisters(
+  mode: ControllerMode,
+  locale: Locale
+): readonly RegisterDefinition[] {
+  const base = getRegisters(mode);
+  if (locale === 'zh-TW') return base;
+  return base.map((def) => localizeRegister(def, mode, locale));
+}
+
+export function getLocalizedRegisterDefinition(
+  mode: ControllerMode,
+  addr: number,
+  locale: Locale
+): RegisterDefinition | undefined {
+  const def = getRegisterDefinition(mode, addr);
+  return def ? localizeRegister(def, mode, locale) : undefined;
+}
+
+export function getLocalizedStatusMap(
+  locale: Locale
+): Record<number, { label: string; isError: boolean }> {
+  const labels = getLocalizedStatusLabels(locale);
+  return {
+    0: { label: labels[0], isError: false },
+    1: { label: labels[1], isError: true },
+    2: { label: labels[2], isError: true },
+    3: { label: labels[3], isError: true },
+    4: { label: labels[4], isError: true },
+  };
 }
 
 export function rawToPhysicalString(def: RegisterDefinition, raw: number): string {
@@ -683,7 +741,10 @@ export type ChannelSignalSource =
   | { kind: 'panel'; label: string }
   | { kind: 'none'; label: string };
 
-function analogTypeLabel(raw: number | undefined): string {
+function analogTypeLabel(
+  raw: number | undefined,
+  locale: Locale = 'zh-TW'
+): string {
   switch (raw) {
     case 0:
       return '0~10V';
@@ -692,7 +753,7 @@ function analogTypeLabel(raw: number | undefined): string {
     case 2:
       return '4~20mA';
     default:
-      return '未知';
+      return translate(locale, 'monitor.sourceUnknown');
   }
 }
 
@@ -701,6 +762,15 @@ export function getChannelSignalSource(
   channel: 'A' | 'B',
   deviceValues: Record<number, number>
 ): ChannelSignalSource {
+  return getLocalizedChannelSignalSource(mode, channel, deviceValues, 'zh-TW');
+}
+
+export function getLocalizedChannelSignalSource(
+  mode: ControllerMode,
+  channel: 'A' | 'B',
+  deviceValues: Record<number, number>,
+  locale: Locale
+): ChannelSignalSource {
   if (mode === 'dual') {
     if (channel === 'A') {
       const sel = deviceValues[0x000e];
@@ -708,14 +778,16 @@ export function getChannelSignalSource(
       if (sel === 0) {
         return {
           kind: 'analog',
-          label: `第1組控制信號：${analogTypeLabel(deviceValues[0x0006])}`,
+          label: translate(locale, 'monitor.sourceChannel1', {
+            type: analogTypeLabel(deviceValues[0x0006], locale),
+          }),
         };
       }
       if (sel === 1) {
         return {
           kind: 'rs485',
           controlAddr: 0x0009,
-          label: '485 控制信號(1) · 0009H',
+          label: translate(locale, 'monitor.sourceRs485_1'),
         };
       }
       return { kind: 'unknown' };
@@ -725,28 +797,32 @@ export function getChannelSignalSource(
     if (sel === undefined) return { kind: 'unknown' };
     switch (sel) {
       case 0:
-        return { kind: 'none', label: '目前來源：無輸出' };
+        return { kind: 'none', label: translate(locale, 'monitor.sourceNone') };
       case 1:
         return {
           kind: 'analog',
-          label: `第1組控制信號：${analogTypeLabel(deviceValues[0x0006])}`,
+          label: translate(locale, 'monitor.sourceChannel1', {
+            type: analogTypeLabel(deviceValues[0x0006], locale),
+          }),
         };
       case 2:
         return {
           kind: 'analog',
-          label: `第2組控制信號：${analogTypeLabel(deviceValues[0x0007])}`,
+          label: translate(locale, 'monitor.sourceChannel2', {
+            type: analogTypeLabel(deviceValues[0x0007], locale),
+          }),
         };
       case 3:
         return {
           kind: 'rs485',
           controlAddr: 0x0009,
-          label: '485 控制信號(1) · 0009H',
+          label: translate(locale, 'monitor.sourceRs485_1'),
         };
       case 4:
         return {
           kind: 'rs485',
           controlAddr: 0x000a,
-          label: '485 控制信號(2) · 000AH',
+          label: translate(locale, 'monitor.sourceRs485_2'),
         };
       default:
         return { kind: 'unknown' };
@@ -757,19 +833,28 @@ export function getChannelSignalSource(
   if (sel === undefined) return { kind: 'unknown' };
   switch (sel) {
     case 0:
-      return { kind: 'analog', label: '控制信號：0~10V' };
+      return {
+        kind: 'analog',
+        label: translate(locale, 'monitor.sourceSingleAnalog', { type: '0~10V' }),
+      };
     case 1:
-      return { kind: 'analog', label: '控制信號：0~5V' };
+      return {
+        kind: 'analog',
+        label: translate(locale, 'monitor.sourceSingleAnalog', { type: '0~5V' }),
+      };
     case 2:
-      return { kind: 'analog', label: '控制信號：4~20mA' };
+      return {
+        kind: 'analog',
+        label: translate(locale, 'monitor.sourceSingleAnalog', { type: '4~20mA' }),
+      };
     case 3:
       return {
         kind: 'rs485',
         controlAddr: 0x0006,
-        label: '485 控制信號 · 0006H',
+        label: translate(locale, 'monitor.sourceRs485Single'),
       };
     case 4:
-      return { kind: 'panel', label: '控制信號：面板按鈕' };
+      return { kind: 'panel', label: translate(locale, 'monitor.sourcePanel') };
     default:
       return { kind: 'unknown' };
   }
@@ -841,3 +926,16 @@ export const QUICK_WRITE_PRESETS_BY_MODE: Record<
     { label: '0007H 恢復出廠預設 (寫入 5 重置，謹慎使用!)', addr: 0x0007, sampleValue: 5 },
   ],
 };
+
+export function getLocalizedQuickWritePresets(
+  mode: ControllerMode,
+  locale: Locale
+): readonly QuickWritePreset[] {
+  const base = QUICK_WRITE_PRESETS_BY_MODE[mode];
+  if (locale === 'zh-TW') return base;
+  const labels = QUICK_WRITE_PRESET_LABELS_BY_LOCALE[locale][mode];
+  return base.map((preset) => ({
+    ...preset,
+    label: labels[preset.addr] ?? preset.label,
+  }));
+}
