@@ -17,6 +17,7 @@ export interface SerialConnectOptions {
 }
 
 const MAX_RX_BUFFER_BYTES = 4096;
+const MIN_INTER_FRAME_MS = 20;
 
 const MODBUS_EXCEPTION_MESSAGES: Record<number, string> = {
   0x01: '非法功能碼 (Illegal Function)',
@@ -58,6 +59,7 @@ export class WebSerialModbusClient {
   private rxBuffer: number[] = [];
   private rxNotify: (() => void) | null = null;
   private rxError: Error | null = null;
+  private lastBusActivityAt = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private logSeq = 0;
   private onLog?: (entry: ModbusLogEntry) => void;
@@ -122,6 +124,7 @@ export class WebSerialModbusClient {
     this.rxBuffer = [];
     this.rxError = null;
     this.rxNotify = null;
+    this.lastBusActivityAt = 0;
     this.port = port;
     this.readLoopPromise = this.runReadLoop(port);
 
@@ -176,6 +179,7 @@ export class WebSerialModbusClient {
     this.rxBuffer = [];
     this.rxNotify = null;
     this.rxError = null;
+    this.lastBusActivityAt = 0;
 
     if (port) {
       try {
@@ -240,7 +244,8 @@ export class WebSerialModbusClient {
     slaveId: number,
     startAddr: number,
     quantity: number,
-    timeoutMs = 1000
+    timeoutMs = 1000,
+    retries = 0
   ): Promise<number[]> {
     return this.enqueue(async () => {
       const payload = new Uint8Array([
@@ -253,7 +258,31 @@ export class WebSerialModbusClient {
       ]);
       const request = appendCrc16(payload);
       const expectedLength = 5 + quantity * 2;
-      const response = await this.transceive(request, slaveId, 0x03, expectedLength, timeoutMs);
+
+      let response: Uint8Array | null = null;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          response = await this.transceive(request, slaveId, 0x03, expectedLength, timeoutMs);
+          break;
+        } catch (err) {
+          if (
+            err instanceof ModbusExceptionError ||
+            attempt >= retries ||
+            !this.connected
+          ) {
+            throw err;
+          }
+          this.emitLog(
+            'INFO',
+            `通訊逾時或雜訊，自動重試 (${attempt + 1}/${retries})`
+          );
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
+        }
+      }
+
+      if (!response) {
+        throw new Error('讀取失敗');
+      }
 
       const byteCount = response[2];
       if (byteCount !== quantity * 2) {
@@ -316,23 +345,38 @@ export class WebSerialModbusClient {
       throw this.rxError;
     }
 
+    const elapsed = Date.now() - this.lastBusActivityAt;
+    if (this.lastBusActivityAt > 0 && elapsed < MIN_INTER_FRAME_MS) {
+      await new Promise<void>((resolve) =>
+        window.setTimeout(resolve, MIN_INTER_FRAME_MS - elapsed)
+      );
+      if (!this.port || !this.port.writable || !this.port.readable || this.isDisconnecting) {
+        throw new Error('尚未連接序列埠');
+      }
+    }
+
     if (this.rxBuffer.length > 0) {
       this.emitLog('INFO', `已清除殘留 RX 緩衝區 (${this.rxBuffer.length} bytes)`);
       this.rxBuffer = [];
     }
 
-    // Write request
-    const writer = this.port.writable.getWriter();
+    let response: Uint8Array;
     try {
-      this.emitLog('TX', toHexString(request));
-      await writer.write(request);
-    } finally {
-      writer.releaseLock();
-    }
+      // Write request
+      const writer = this.port.writable.getWriter();
+      try {
+        this.emitLog('TX', toHexString(request));
+        await writer.write(request);
+      } finally {
+        writer.releaseLock();
+      }
 
-    // Read response with sliding-window CRC framing & timeout
-    const response = await this.readFrame(slaveId, functionCode, expectedLength, timeoutMs);
-    this.emitLog('RX', toHexString(response));
+      // Read response with sliding-window CRC framing & timeout
+      response = await this.readFrame(slaveId, functionCode, expectedLength, timeoutMs);
+      this.emitLog('RX', toHexString(response));
+    } finally {
+      this.lastBusActivityAt = Date.now();
+    }
 
     if (!verifyCrc16(response)) {
       throw new Error(`CRC 校驗失敗: ${toHexString(response)}`);

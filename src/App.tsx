@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -9,13 +9,20 @@ import {
   PlugZap,
   RefreshCw,
   Send,
+  Share,
   Sliders,
   Square,
   Terminal,
   Trash2,
   Wrench,
 } from 'lucide-react';
+import CsvExportModal, {
+  type ExportScope,
+  type MonitorHistorySample,
+} from './components/CsvExportModal';
+import DualRangeSlider from './components/DualRangeSlider';
 import ParameterPanel, { type ParameterBatchItem } from './components/ParameterPanel';
+import Sparkline from './components/Sparkline';
 import {
   isWebSerialSupported,
   type ModbusLogEntry,
@@ -37,6 +44,7 @@ import {
 } from './modbus/registers';
 
 const MAX_LOGS = 200;
+const HISTORY_WINDOW_MS = 5 * 60 * 1000;
 const PREFS_STORAGE_KEY = 'sunstar-modbus-webapp:prefs:v1';
 const VALID_POLL_INTERVALS = [250, 500, 1000, 2000] as const;
 
@@ -46,6 +54,7 @@ interface SavedPreferences {
   slaveId: number;
   pollIntervalMs: number;
   liveSliderWrite: boolean;
+  enableCurrentRangeSlider: boolean;
 }
 
 const DEFAULT_PREFERENCES: SavedPreferences = {
@@ -54,6 +63,7 @@ const DEFAULT_PREFERENCES: SavedPreferences = {
   slaveId: 1,
   pollIntervalMs: 500,
   liveSliderWrite: false,
+  enableCurrentRangeSlider: false,
 };
 
 function loadSavedPreferences(): SavedPreferences {
@@ -86,7 +96,18 @@ function loadSavedPreferences(): SavedPreferences {
       typeof parsed.liveSliderWrite === 'boolean'
         ? parsed.liveSliderWrite
         : DEFAULT_PREFERENCES.liveSliderWrite;
-    return { mode, baudRate, slaveId, pollIntervalMs, liveSliderWrite };
+    const enableCurrentRangeSlider =
+      typeof parsed.enableCurrentRangeSlider === 'boolean'
+        ? parsed.enableCurrentRangeSlider
+        : DEFAULT_PREFERENCES.enableCurrentRangeSlider;
+    return {
+      mode,
+      baudRate,
+      slaveId,
+      pollIntervalMs,
+      liveSliderWrite,
+      enableCurrentRangeSlider,
+    };
   } catch {
     return DEFAULT_PREFERENCES;
   }
@@ -120,11 +141,16 @@ export default function App() {
   const [connected, setConnected] = useState<boolean>(false);
   const [portLabel, setPortLabel] = useState<string>('未連線');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [renderedError, setRenderedError] = useState<string | null>(null);
 
   // Polling state
   const [polling, setPolling] = useState<boolean>(false);
   const [pollIntervalMs, setPollIntervalMs] = useState<number>(initialPrefs.pollIntervalMs);
   const [monitor, setMonitor] = useState<MonitorSnapshot | null>(null);
+  const [history, setHistory] = useState<MonitorHistorySample[]>([]);
+  const [chartNowTs, setChartNowTs] = useState<number>(() => Date.now());
+  const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [exportDefaultScope, setExportDefaultScope] = useState<ExportScope>('A');
   const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
 
   // Tabs & Phase 2 parameter sync state
@@ -138,7 +164,13 @@ export default function App() {
   const [liveSliderWrite, setLiveSliderWrite] = useState<boolean>(
     initialPrefs.liveSliderWrite
   );
+  const [enableCurrentRangeSlider, setEnableCurrentRangeSlider] = useState<boolean>(
+    initialPrefs.enableCurrentRangeSlider
+  );
   const [monitorSliderValues, setMonitorSliderValues] = useState<Record<number, number>>(
+    {}
+  );
+  const [currentRangeDrafts, setCurrentRangeDrafts] = useState<Record<number, number>>(
     {}
   );
 
@@ -160,6 +192,7 @@ export default function App() {
 
   const clientRef = useRef<WebSerialModbusClient | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const pollingActiveRef = useRef<boolean>(false);
   const monitorSliderTimersRef = useRef<Record<number, number>>({});
 
   const clearMonitorSliderTimers = useCallback(() => {
@@ -181,12 +214,28 @@ export default function App() {
   }
 
   const stopPolling = useCallback(() => {
+    pollingActiveRef.current = false;
     if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
+      window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
     setPolling(false);
   }, []);
+
+  // Auto-dismiss floating error toast after 4s while retaining text during fade-out
+  useEffect(() => {
+    if (errorBanner) {
+      setRenderedError(errorBanner);
+      const dismissTimer = window.setTimeout(() => {
+        setErrorBanner(null);
+      }, 4000);
+      return () => window.clearTimeout(dismissTimer);
+    }
+    const clearTimer = window.setTimeout(() => {
+      setRenderedError(null);
+    }, 320);
+    return () => window.clearTimeout(clearTimer);
+  }, [errorBanner]);
 
   // Persist connection and tuning preferences
   useEffect(() => {
@@ -197,14 +246,15 @@ export default function App() {
         slaveId,
         pollIntervalMs,
         liveSliderWrite,
+        enableCurrentRangeSlider,
       };
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // Ignore storage errors (e.g. quota or private browsing)
     }
-  }, [mode, baudRate, slaveId, pollIntervalMs, liveSliderWrite]);
+  }, [mode, baudRate, slaveId, pollIntervalMs, liveSliderWrite, enableCurrentRangeSlider]);
 
-  // Sync monitor slider values when deviceValues updates
+  // Sync monitor slider & current range values when deviceValues updates
   useEffect(() => {
     setMonitorSliderValues((prev) => {
       const next: Record<number, number> = { ...prev };
@@ -217,7 +267,30 @@ export default function App() {
       }
       return next;
     });
+
+    setCurrentRangeDrafts((prev) => {
+      const next: Record<number, number> = { ...prev };
+      for (const addr of [0x0008, 0x0009, 0x0010, 0x0011, 0x001a, 0x001b]) {
+        if (deviceValues[addr] !== undefined) {
+          next[addr] = deviceValues[addr];
+        } else {
+          delete next[addr];
+        }
+      }
+      return next;
+    });
   }, [deviceValues]);
+
+  // Keep Sparkline right edge advancing in real time even when polling is stopped
+  const hasHistory = history.length > 0;
+  useEffect(() => {
+    if (!hasHistory) return;
+    setChartNowTs(Date.now());
+    const timer = window.setInterval(() => {
+      setChartNowTs(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [hasHistory]);
 
   useEffect(() => {
     if (!connected || !liveSliderWrite) {
@@ -234,6 +307,26 @@ export default function App() {
     };
   }, [stopPolling, clearMonitorSliderTimers]);
 
+  const recordMonitorSnapshot = useCallback((snapshot: MonitorSnapshot) => {
+    const ts = Date.now();
+    const sample: MonitorHistorySample = {
+      ts,
+      timeLabel: snapshot.updatedAt,
+      currentAMa: snapshot.currentAMa,
+      signalAPercent: snapshot.signalAPercent,
+      statusA: snapshot.statusA,
+      currentBMa: snapshot.currentBMa,
+      signalBPercent: snapshot.signalBPercent,
+      statusB: snapshot.statusB,
+    };
+    setHistory((prev) => {
+      const cutoff = ts - HISTORY_WINDOW_MS;
+      const next = [...prev, sample];
+      const firstValidIdx = next.findIndex((item) => item.ts >= cutoff);
+      return firstValidIdx > 0 ? next.slice(firstValidIdx) : next;
+    });
+  }, []);
+
   const handleModeChange = (nextMode: ControllerMode) => {
     clearMonitorSliderTimers();
     setMode(nextMode);
@@ -243,6 +336,9 @@ export default function App() {
     setWriteFeedback(null);
     setDeviceValues({});
     setMonitorSliderValues({});
+    setCurrentRangeDrafts({});
+    setHistory([]);
+    setExportModalOpen(false);
     setLastSyncedAt(null);
     setParamFeedback(null);
   };
@@ -275,6 +371,7 @@ export default function App() {
     setPortLabel('未連線');
     setDeviceValues({});
     setMonitorSliderValues({});
+    setCurrentRangeDrafts({});
     setLastSyncedAt(null);
     setParamFeedback(null);
   };
@@ -286,9 +383,11 @@ export default function App() {
     const quantity = mode === 'dual' ? 6 : 3;
     const t0 = performance.now();
     try {
-      const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 1000);
+      const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 600, 1);
       const latency = Math.round(performance.now() - t0);
-      setMonitor(parseMonitorRegisters(mode, regs));
+      const snapshot = parseMonitorRegisters(mode, regs);
+      setMonitor(snapshot);
+      recordMonitorSnapshot(snapshot);
       setStats((s) => ({ ok: s.ok + 1, err: s.err, lastLatencyMs: latency }));
       setErrorBanner(null);
     } catch (err) {
@@ -302,32 +401,43 @@ export default function App() {
         message: msg,
       });
     }
-  }, [mode, slaveId, appendLog]);
+  }, [mode, slaveId, appendLog, recordMonitorSnapshot]);
 
   const togglePolling = () => {
     if (polling) {
       stopPolling();
     } else {
+      pollingActiveRef.current = true;
       setPolling(true);
-      void pollOnce();
-      pollTimerRef.current = window.setInterval(() => {
-        void pollOnce();
-      }, pollIntervalMs);
     }
   };
 
-  // Restart interval if pollIntervalMs / mode / slaveId changes while polling
+  // Non-overlapping recursive polling loop
   useEffect(() => {
-    if (!polling) return;
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
+    if (!polling) {
+      pollingActiveRef.current = false;
+      return;
     }
-    pollTimerRef.current = window.setInterval(() => {
-      void pollOnce();
-    }, pollIntervalMs);
+
+    pollingActiveRef.current = true;
+    let cancelled = false;
+
+    const scheduleNext = async () => {
+      await pollOnce();
+      if (cancelled || !pollingActiveRef.current) return;
+      pollTimerRef.current = window.setTimeout(() => {
+        if (!cancelled && pollingActiveRef.current) {
+          void scheduleNext();
+        }
+      }, pollIntervalMs);
+    };
+
+    void scheduleNext();
+
     return () => {
+      cancelled = true;
       if (pollTimerRef.current !== null) {
-        window.clearInterval(pollTimerRef.current);
+        window.clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
     };
@@ -412,7 +522,12 @@ export default function App() {
       });
       setDeviceValues(nextValues);
       setLastSyncedAt(formatTimeWithMs());
-      setMonitor(parseMonitorRegisters(mode, regs.slice(0, mode === 'dual' ? 6 : 3)));
+      const snapshot = parseMonitorRegisters(
+        mode,
+        regs.slice(0, mode === 'dual' ? 6 : 3)
+      );
+      setMonitor(snapshot);
+      recordMonitorSnapshot(snapshot);
       setParamFeedback(`已成功讀取全部 ${regs.length} 筆暫存器參數`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -544,63 +659,158 @@ export default function App() {
   const sourceB =
     mode === 'dual' ? getChannelSignalSource(mode, 'B', deviceValues) : null;
 
-  const renderMonitorSignalFooter = (source: ChannelSignalSource) => {
-    if (source.kind === 'unknown') {
-      return (
-        <div className="mt-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-500">
-          尚未同步信號來源
-        </div>
-      );
-    }
+  const maxCurrentAAddr = mode === 'dual' ? 0x0010 : 0x0008;
+  const maxCurrentAMa = (deviceValues[maxCurrentAAddr] ?? 100) * 10;
+  const maxCurrentBMa = (deviceValues[0x001a] ?? 100) * 10;
+  const sparkGapThresholdMs = Math.max(pollIntervalMs * 2.5, 2500);
 
-    if (source.kind === 'rs485' && liveSliderWrite) {
-      const currentVal =
-        monitorSliderValues[source.controlAddr] ??
-        deviceValues[source.controlAddr] ??
-        0;
-      return (
-        <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-sky-300 font-medium">{source.label}</span>
-            <span className="font-mono text-sky-400 font-semibold">{currentVal}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={currentVal}
-            disabled={!connected}
-            onChange={(e) =>
-              handleMonitorSliderChange(source.controlAddr, Number(e.target.value))
-            }
-            className="w-full accent-sky-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          />
-        </div>
-      );
-    }
+  const currentAPoints = useMemo(
+    () => history.map((s) => ({ ts: s.ts, value: s.currentAMa })),
+    [history]
+  );
+  const signalAPoints = useMemo(
+    () => history.map((s) => ({ ts: s.ts, value: s.signalAPercent })),
+    [history]
+  );
+  const currentBPoints = useMemo(
+    () => history.map((s) => ({ ts: s.ts, value: s.currentBMa ?? 0 })),
+    [history]
+  );
+  const signalBPoints = useMemo(
+    () => history.map((s) => ({ ts: s.ts, value: s.signalBPercent ?? 0 })),
+    [history]
+  );
 
-    if (source.kind === 'rs485') {
-      return (
-        <div className="mt-2 pt-2 border-t border-slate-800/80">
-          <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-[11px] text-sky-300">
-            {source.label}
-          </span>
-        </div>
-      );
-    }
+  const renderMonitorCurrentFooter = (channel: 'A' | 'B') => {
+    const minAddr =
+      mode === 'dual' ? (channel === 'A' ? 0x0011 : 0x001b) : 0x0009;
+    const maxAddr =
+      mode === 'dual' ? (channel === 'A' ? 0x0010 : 0x001a) : 0x0008;
+    const synced =
+      deviceValues[minAddr] !== undefined && deviceValues[maxAddr] !== undefined;
+    const minRaw = currentRangeDrafts[minAddr] ?? deviceValues[minAddr] ?? 0;
+    const maxRaw = currentRangeDrafts[maxAddr] ?? deviceValues[maxAddr] ?? 100;
+    const sliderDisabled =
+      !enableCurrentRangeSlider ||
+      !connected ||
+      !synced ||
+      writingAddr !== null ||
+      isWritingBatch;
 
     return (
-      <div className="mt-2 pt-2 border-t border-slate-800/80">
-        <span
-          className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] ${
-            source.kind === 'none'
-              ? 'bg-slate-800/80 border-slate-700 text-slate-400'
-              : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300'
+      <div className="mt-2 pt-2 border-t border-slate-800/80 h-14 flex flex-col justify-center">
+        <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+          {synced ? (
+            <>
+              <span className="text-slate-300 font-mono">
+                最小 {(minRaw / 100).toFixed(2)} A
+              </span>
+              <span className="text-slate-300 font-mono">
+                最大 {(maxRaw / 100).toFixed(2)} A
+              </span>
+            </>
+          ) : (
+            <span className="text-slate-500">尚未同步電流上下限</span>
+          )}
+        </div>
+        <DualRangeSlider
+          minRaw={minRaw}
+          maxRaw={maxRaw}
+          disabled={sliderDisabled}
+          accent={channel === 'A' ? 'sky' : 'indigo'}
+          onChangePreview={(which, nextRaw) => {
+            const targetAddr = which === 'min' ? minAddr : maxAddr;
+            setCurrentRangeDrafts((prev) => ({ ...prev, [targetAddr]: nextRaw }));
+          }}
+          onCommit={(which, finalRaw) => {
+            const targetAddr = which === 'min' ? minAddr : maxAddr;
+            if (finalRaw === deviceValues[targetAddr]) return;
+            const def = getRegisterDefinition(mode, targetAddr);
+            if (def) {
+              void handleWriteParam(def, finalRaw);
+            }
+          }}
+        />
+      </div>
+    );
+  };
+
+  const renderMonitorSignalFooter = (
+    source: ChannelSignalSource,
+    liveSignalPercent: number | undefined,
+    accent: 'sky' | 'indigo'
+  ) => {
+    const isRs485Active =
+      source.kind === 'rs485' && liveSliderWrite && connected;
+    const trackedPercent = Math.round(
+      Math.min(100, Math.max(0, liveSignalPercent ?? 0))
+    );
+    const sliderValue =
+      source.kind === 'rs485' && isRs485Active
+        ? monitorSliderValues[source.controlAddr] ??
+          deviceValues[source.controlAddr] ??
+          0
+        : trackedPercent;
+
+    const labelText =
+      source.kind === 'unknown' ? '尚未同步信號來源' : source.label;
+    const rightValueText = isRs485Active
+      ? `${sliderValue}%`
+      : liveSignalPercent !== undefined
+      ? `${liveSignalPercent.toFixed(1)}%`
+      : '--';
+
+    return (
+      <div className="mt-2 pt-2 border-t border-slate-800/80 h-14 flex flex-col justify-center">
+        <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+          <span
+            className={`truncate ${
+              isRs485Active
+                ? accent === 'indigo'
+                  ? 'text-indigo-300 font-medium'
+                  : 'text-sky-300 font-medium'
+                : source.kind === 'unknown'
+                ? 'text-slate-500'
+                : 'text-slate-300'
+            }`}
+          >
+            {labelText}
+          </span>
+          <span
+            className={`font-mono shrink-0 ${
+              isRs485Active
+                ? accent === 'indigo'
+                  ? 'text-indigo-400 font-semibold'
+                  : 'text-sky-400 font-semibold'
+                : 'text-slate-400'
+            }`}
+          >
+            {rightValueText}
+          </span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={sliderValue}
+          disabled={!isRs485Active}
+          onChange={(e) => {
+            if (source.kind === 'rs485') {
+              handleMonitorSliderChange(
+                source.controlAddr,
+                Number(e.target.value)
+              );
+            }
+          }}
+          className={`w-full h-5 ${
+            isRs485Active
+              ? accent === 'indigo'
+                ? 'accent-indigo-500 cursor-pointer'
+                : 'accent-sky-500 cursor-pointer'
+              : 'accent-slate-500 opacity-50 cursor-not-allowed'
           }`}
-        >
-          {source.label}
-        </span>
+        />
       </div>
     );
   };
@@ -665,23 +875,6 @@ export default function App() {
             )}
           </div>
         </header>
-
-        {/* Error Banner */}
-        {errorBanner && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{errorBanner}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="text-xs text-rose-300/80 hover:text-rose-100 underline"
-            >
-              關閉
-            </button>
-          </div>
-        )}
 
         {/* Connection Bar */}
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
@@ -778,11 +971,21 @@ export default function App() {
               <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
+                  checked={enableCurrentRangeSlider}
+                  onChange={(e) => setEnableCurrentRangeSlider(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
+                />
+                <span>啟用電流設定值滑桿調整</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
                   checked={liveSliderWrite}
                   onChange={(e) => setLiveSliderWrite(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
                 />
-                <span>485 滑桿即時控制</span>
+                <span>啟用 485 滑桿控制</span>
               </label>
 
               <button
@@ -828,33 +1031,73 @@ export default function App() {
                 <span className="text-sm font-semibold text-sky-400">
                   A 組輸出 (0000H ~ 0002H)
                 </span>
-                {statusAInfo && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                      statusAInfo.isError
-                        ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                        : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    }`}
+                <div className="flex items-center gap-1.5">
+                  {statusAInfo && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                        statusAInfo.isError
+                          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      }`}
+                    >
+                      {statusAInfo.label}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={history.length === 0}
+                    title={history.length === 0 ? '尚無歷史波形可匯出' : '匯出歷史波形 CSV'}
+                    aria-label="匯出 A 組歷史波形 CSV"
+                    onClick={() => {
+                      setExportDefaultScope('A');
+                      setExportModalOpen(true);
+                    }}
+                    className="p-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:text-sky-400 hover:border-sky-500/40 disabled:opacity-35 disabled:hover:text-slate-300 disabled:hover:border-slate-800 transition cursor-pointer disabled:cursor-not-allowed"
                   >
-                    {statusAInfo.label}
-                  </span>
-                )}
+                    <Share className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg bg-slate-900 p-3">
-                  <div className="text-xs text-slate-400">輸出電流 (0000H)</div>
-                  <div className="text-2xl font-mono font-bold text-white mt-1">
-                    {monitor ? `${monitor.currentAMa}` : '----'}
-                    <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                <div className="rounded-lg bg-slate-900 p-3 h-[208px] flex flex-col justify-between overflow-hidden">
+                  <div>
+                    <div className="text-xs text-slate-400">輸出電流 (0000H)</div>
+                    <div className="text-2xl font-mono font-bold text-white mt-1">
+                      {monitor ? `${monitor.currentAMa}` : '----'}
+                      <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                    </div>
+                    <Sparkline
+                      points={currentAPoints}
+                      nowTs={chartNowTs}
+                      isPolling={polling}
+                      gapThresholdMs={sparkGapThresholdMs}
+                      min={0}
+                      max={maxCurrentAMa}
+                      strokeClassName="text-sky-400"
+                      gradientId="spark-current-a"
+                    />
                   </div>
+                  {renderMonitorCurrentFooter('A')}
                 </div>
-                <div className="rounded-lg bg-slate-900 p-3">
-                  <div className="text-xs text-slate-400">輸入信號 (0001H)</div>
-                  <div className="text-2xl font-mono font-bold text-white mt-1">
-                    {monitor ? monitor.signalAPercent.toFixed(1) : '----'}
-                    <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                <div className="rounded-lg bg-slate-900 p-3 h-[208px] flex flex-col justify-between overflow-hidden">
+                  <div>
+                    <div className="text-xs text-slate-400">輸入信號 (0001H)</div>
+                    <div className="text-2xl font-mono font-bold text-white mt-1">
+                      {monitor ? monitor.signalAPercent.toFixed(1) : '----'}
+                      <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                    </div>
+                    <Sparkline
+                      points={signalAPoints}
+                      nowTs={chartNowTs}
+                      isPolling={polling}
+                      gapThresholdMs={sparkGapThresholdMs}
+                      min={0}
+                      max={100}
+                      strokeClassName="text-sky-300"
+                      gradientId="spark-signal-a"
+                    />
                   </div>
-                  {renderMonitorSignalFooter(sourceA)}
+                  {renderMonitorSignalFooter(sourceA, monitor?.signalAPercent, 'sky')}
                 </div>
               </div>
             </div>
@@ -866,35 +1109,76 @@ export default function App() {
                   <span className="text-sm font-semibold text-indigo-400">
                     B 組輸出 (0003H ~ 0005H)
                   </span>
-                  {statusBInfo && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        statusBInfo.isError
-                          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                          : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                      }`}
+                  <div className="flex items-center gap-1.5">
+                    {statusBInfo && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                          statusBInfo.isError
+                            ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                            : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        }`}
+                      >
+                        {statusBInfo.label}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={history.length === 0}
+                      title={history.length === 0 ? '尚無歷史波形可匯出' : '匯出歷史波形 CSV'}
+                      aria-label="匯出 B 組歷史波形 CSV"
+                      onClick={() => {
+                        setExportDefaultScope('B');
+                        setExportModalOpen(true);
+                      }}
+                      className="p-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:text-indigo-400 hover:border-indigo-500/40 disabled:opacity-35 disabled:hover:text-slate-300 disabled:hover:border-slate-800 transition cursor-pointer disabled:cursor-not-allowed"
                     >
-                      {statusBInfo.label}
-                    </span>
-                  )}
+                      <Share className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-lg bg-slate-900 p-3">
-                    <div className="text-xs text-slate-400">輸出電流 (0003H)</div>
-                    <div className="text-2xl font-mono font-bold text-white mt-1">
-                      {monitor?.currentBMa !== undefined ? `${monitor.currentBMa}` : '----'}
-                      <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                  <div className="rounded-lg bg-slate-900 p-3 h-[208px] flex flex-col justify-between overflow-hidden">
+                    <div>
+                      <div className="text-xs text-slate-400">輸出電流 (0003H)</div>
+                      <div className="text-2xl font-mono font-bold text-white mt-1">
+                        {monitor?.currentBMa !== undefined ? `${monitor.currentBMa}` : '----'}
+                        <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
+                      </div>
+                      <Sparkline
+                        points={currentBPoints}
+                        nowTs={chartNowTs}
+                        isPolling={polling}
+                        gapThresholdMs={sparkGapThresholdMs}
+                        min={0}
+                        max={maxCurrentBMa}
+                        strokeClassName="text-indigo-400"
+                        gradientId="spark-current-b"
+                      />
                     </div>
+                    {renderMonitorCurrentFooter('B')}
                   </div>
-                  <div className="rounded-lg bg-slate-900 p-3">
-                    <div className="text-xs text-slate-400">輸入信號 (0004H)</div>
-                    <div className="text-2xl font-mono font-bold text-white mt-1">
-                      {monitor?.signalBPercent !== undefined
-                        ? monitor.signalBPercent.toFixed(1)
-                        : '----'}
-                      <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                  <div className="rounded-lg bg-slate-900 p-3 h-[208px] flex flex-col justify-between overflow-hidden">
+                    <div>
+                      <div className="text-xs text-slate-400">輸入信號 (0004H)</div>
+                      <div className="text-2xl font-mono font-bold text-white mt-1">
+                        {monitor?.signalBPercent !== undefined
+                          ? monitor.signalBPercent.toFixed(1)
+                          : '----'}
+                        <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                      </div>
+                      <Sparkline
+                        points={signalBPoints}
+                        nowTs={chartNowTs}
+                        isPolling={polling}
+                        gapThresholdMs={sparkGapThresholdMs}
+                        min={0}
+                        max={100}
+                        strokeClassName="text-indigo-300"
+                        gradientId="spark-signal-b"
+                      />
                     </div>
-                    {sourceB && renderMonitorSignalFooter(sourceB)}
+                    {sourceB &&
+                      renderMonitorSignalFooter(sourceB, monitor?.signalBPercent, 'indigo')}
                   </div>
                 </div>
               </div>
@@ -1231,6 +1515,42 @@ export default function App() {
           </div>
         </section>
       </div>
+
+      <CsvExportModal
+        open={exportModalOpen}
+        mode={mode}
+        defaultScope={exportDefaultScope}
+        samples={history}
+        onClose={() => setExportModalOpen(false)}
+      />
+
+      {/* Floating Error Toast */}
+      {renderedError && (
+        <div
+          aria-live="assertive"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,38rem)] pointer-events-none"
+        >
+          <div
+            className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-900/95 backdrop-blur-md border border-rose-500/45 shadow-2xl text-rose-200 text-sm transition-all duration-300 ${
+              errorBanner
+                ? 'opacity-100 translate-y-0 pointer-events-auto'
+                : 'opacity-0 -translate-y-2 pointer-events-none'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="break-words">{renderedError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="text-xs text-rose-300/80 hover:text-rose-100 underline shrink-0 cursor-pointer"
+            >
+              關閉
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
