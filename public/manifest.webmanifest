@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "SUNSTAR 比例閥放大器調校工具",
+  "name": "SUNSTAR 比例控制器調校工具",
   "short_name": "SUNSTAR 調校",
-  "description": "SUNSTAR 單/雙組比例閥放大器 Modbus RTU 即時監控、快速設定精靈與離線調校工具",
+  "description": "SUNSTAR 單/雙組比例控制器 Modbus RTU 即時監控、快速設定精靈與離線調校工具",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -31,9 +31,9 @@
       "purpose": "maskable"
     },
     {
-      "src": "./pwa-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "./sunstar-logo.png",
+      "sizes": "152x152",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

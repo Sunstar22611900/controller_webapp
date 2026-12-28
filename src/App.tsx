@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowUp,
   CheckCircle2,
-  Cpu,
+  ChevronDown,
+  ChevronUp,
   Download,
   Globe,
   Play,
@@ -13,13 +15,11 @@ import {
   Send,
   Share,
   ShieldCheck,
-  Sliders,
   Square,
   Terminal,
   Trash2,
   Wand2,
   WifiOff,
-  Wrench,
 } from 'lucide-react';
 import CsvExportModal, {
   type ExportScope,
@@ -41,6 +41,7 @@ import {
   type ChannelSignalSource,
   type ControllerMode,
   formatRegisterValue,
+  getDualControlTopology,
   getLocalizedChannelSignalSource,
   getLocalizedQuickWritePresets,
   getLocalizedRegisterDefinition,
@@ -195,9 +196,14 @@ export default function App() {
   const [exportDefaultScope, setExportDefaultScope] = useState<ExportScope>('A');
   const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
 
-  // Tabs & Phase 2/3 parameter & wizard state
-  const [activeTab, setActiveTab] = useState<'params' | 'debug'>('params');
+  // Workspace, sticky bar, console & wizard state
   const [wizardOpen, setWizardOpen] = useState<boolean>(false);
+  const [showStickyMonitor, setShowStickyMonitor] = useState<boolean>(false);
+  const [consoleExpanded, setConsoleExpanded] = useState<boolean>(false);
+  const [pendingSummary, setPendingSummary] = useState<{
+    count: number;
+    hasError: boolean;
+  }>({ count: 0, hasError: false });
   const [deviceValues, setDeviceValues] = useState<Record<number, number>>({});
   const [isReadingAll, setIsReadingAll] = useState<boolean>(false);
   const [writingAddr, setWritingAddr] = useState<number | null>(null);
@@ -237,6 +243,8 @@ export default function App() {
   const pollTimerRef = useRef<number | null>(null);
   const pollingActiveRef = useRef<boolean>(false);
   const monitorSliderTimersRef = useRef<Record<number, number>>({});
+  const monitorCardsRef = useRef<HTMLDivElement | null>(null);
+  const writePendingRef = useRef<(() => void) | null>(null);
 
   const clearMonitorSliderTimers = useCallback(() => {
     for (const timerId of Object.values(monitorSliderTimersRef.current)) {
@@ -340,6 +348,38 @@ export default function App() {
       clearMonitorSliderTimers();
     }
   }, [connected, liveSliderWrite, clearMonitorSliderTimers]);
+
+  // Show sticky compact monitor bar once live Group Cards scroll past viewport top
+  useEffect(() => {
+    let rafId = 0;
+
+    const updateSticky = () => {
+      rafId = 0;
+      const el = monitorCardsRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setShowStickyMonitor((prev) => {
+        if (!prev && rect.top < -36) return true;
+        if (prev && rect.top > -16) return false;
+        return prev;
+      });
+    };
+
+    const scheduleCheck = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(updateSticky);
+    };
+
+    updateSticky();
+    window.addEventListener('scroll', scheduleCheck, { passive: true });
+    window.addEventListener('resize', scheduleCheck, { passive: true });
+
+    return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleCheck);
+      window.removeEventListener('resize', scheduleCheck);
+    };
+  }, []);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -666,6 +706,99 @@ export default function App() {
     }
   };
 
+  const handleSyncParams = async (items: ParameterBatchItem[]) => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return;
+
+    if (items.length === 0) {
+      await handleReadAllParams();
+      return;
+    }
+
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setIsWritingBatch(true);
+
+    const orderedItems = orderBatchItemsSafely(mode, items, deviceValues);
+    let writtenCount = 0;
+    let hasPowerCycleSetting = false;
+    let currentItem: ParameterBatchItem | null = null;
+    try {
+      for (const item of orderedItems) {
+        currentItem = item;
+        await client.writeSingleRegister(
+          slaveId,
+          item.def.addr,
+          item.rawValue,
+          1500
+        );
+        setDeviceValues((prev) => ({
+          ...prev,
+          [item.def.addr]: item.rawValue,
+        }));
+        writtenCount += 1;
+        if (item.def.requiresPowerCycle) {
+          hasPowerCycleSetting = true;
+        }
+      }
+
+      setIsReadingAll(true);
+      const quantity = mode === 'dual' ? 40 : 14;
+      const regs = await client.readHoldingRegisters(
+        slaveId,
+        0x0000,
+        quantity,
+        1500
+      );
+      const nextValues: Record<number, number> = {};
+      regs.forEach((value, idx) => {
+        nextValues[idx] = value;
+      });
+      setDeviceValues(nextValues);
+      setLastSyncedAt(formatTimeWithMs());
+      const snapshot = parseMonitorRegisters(
+        mode,
+        regs.slice(0, mode === 'dual' ? 6 : 3)
+      );
+      setMonitor(snapshot);
+      recordMonitorSnapshot(snapshot);
+
+      const powerNotice = hasPowerCycleSetting
+        ? t('params.powerNoticeBatch')
+        : '';
+      setParamFeedback(
+        t('params.feedbackSyncWriteRead', { count: writtenCount, powerNotice })
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (writtenCount < orderedItems.length) {
+        const failTarget = currentItem
+          ? t('params.errFailTarget', {
+              name: currentItem.def.name,
+              addr: `${currentItem.def.addr
+                .toString(16)
+                .toUpperCase()
+                .padStart(4, '0')}H`,
+              val: currentItem.rawValue,
+            })
+          : '';
+        setErrorBanner(
+          t('params.errBatchAborted', {
+            ok: writtenCount,
+            total: orderedItems.length,
+            target: failTarget,
+            msg,
+          })
+        );
+      } else {
+        setErrorBanner(t('params.errReadAllFailed', { msg }));
+      }
+    } finally {
+      setIsReadingAll(false);
+      setIsWritingBatch(false);
+    }
+  };
+
   const handleFactoryReset = async (def: RegisterDefinition) => {
     const client = clientRef.current;
     if (!client || !client.connected) return;
@@ -844,6 +977,45 @@ export default function App() {
       ? getLocalizedChannelSignalSource(mode, 'B', deviceValues, locale)
       : null;
 
+  const modeBadge = useMemo(() => {
+    if (mode === 'single') {
+      return {
+        label: t('curve.badgeMode1'),
+        badgeClass: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    }
+    if (
+      deviceValues[0x000e] === undefined &&
+      deviceValues[0x0018] === undefined
+    ) {
+      return {
+        label: t('profile.modeDualName'),
+        badgeClass: 'bg-slate-800 border-slate-700 text-slate-300',
+      };
+    }
+    const topo = getDualControlTopology(
+      deviceValues[0x000e],
+      deviceValues[0x0018]
+    );
+    switch (topo) {
+      case 'mode1':
+        return {
+          label: t('curve.badgeMode1'),
+          badgeClass: 'bg-slate-800 border-slate-700 text-slate-300',
+        };
+      case 'mode2':
+        return {
+          label: t('curve.badgeMode2'),
+          badgeClass: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
+        };
+      case 'mode3':
+        return {
+          label: t('curve.badgeMode3'),
+          badgeClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+        };
+    }
+  }, [mode, deviceValues, t]);
+
   const maxCurrentAAddr = mode === 'dual' ? 0x0010 : 0x0008;
   const maxCurrentAMa = (deviceValues[maxCurrentAAddr] ?? 100) * 10;
   const maxCurrentBMa = (deviceValues[0x001a] ?? 100) * 10;
@@ -1010,8 +1182,12 @@ export default function App() {
         {/* Header */}
         <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400">
-              <Cpu className="w-6 h-6" />
+            <div className="p-1.5 rounded-xl bg-slate-900 border border-slate-800 shrink-0">
+              <img
+                src="./sunstar-logo.png"
+                alt="SUNSTAR"
+                className="w-8 h-8 object-contain"
+              />
             </div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-white">
@@ -1079,41 +1255,6 @@ export default function App() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setWizardOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
-            >
-              <Wand2 className="w-3.5 h-3.5" />
-              {t('app.wizardBtn')}
-            </button>
-
-            {/* Mode switch */}
-            <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => handleModeChange('dual')}
-                className={`px-3 py-1.5 rounded-md font-medium transition ${
-                  mode === 'dual'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {t('app.modeDual')}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleModeChange('single')}
-                className={`px-3 py-1.5 rounded-md font-medium transition ${
-                  mode === 'single'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {t('app.modeSingle')}
-              </button>
-            </div>
-
             {!pwaStatus.isOnline ? (
               <span
                 title={t('app.offlineModeTitle')}
@@ -1148,88 +1289,138 @@ export default function App() {
         </header>
 
         {/* Connection Bar */}
-        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
-          <div className="flex flex-wrap items-end gap-4">
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                {t('conn.baudRate')}
-              </label>
-              <select
-                value={baudRate}
-                disabled={connected}
-                onChange={(e) => setBaudRate(Number(e.target.value))}
-                className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
-              >
-                {BAUD_RATES.map((rate) => (
-                  <option key={rate} value={rate}>
-                    {rate} bps
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                {t('conn.slaveId')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={247}
-                value={slaveId}
-                onChange={(e) => setSlaveId(Math.max(1, Math.min(247, Number(e.target.value) || 1)))}
-                className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                {t('conn.pollInterval')}
-              </label>
-              <select
-                value={pollIntervalMs}
-                onChange={(e) => setPollIntervalMs(Number(e.target.value))}
-                className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
-              >
-                <option value={250}>250 ms</option>
-                <option value={500}>500 ms</option>
-                <option value={1000}>1000 ms</option>
-                <option value={2000}>2000 ms</option>
-              </select>
-            </div>
-
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
             <div className="flex items-center gap-2">
-              {!connected ? (
-                <button
-                  type="button"
-                  disabled={!serialSupported}
-                  onClick={() => void handleConnect()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+              <Plug className="w-5 h-5 text-sky-400 shrink-0" />
+              <h2 className="text-base font-semibold text-white">
+                {t('conn.sectionTitle')}
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+                }`}
+              />
+              <span>{portLabel ?? t('conn.notConnected')}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end gap-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  {t('conn.baudRate')}
+                </label>
+                <select
+                  value={baudRate}
+                  disabled={connected}
+                  onChange={(e) => setBaudRate(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
                 >
-                  <Plug className="w-4 h-4" />
-                  {t('conn.connectBtn')}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnect()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition cursor-pointer"
+                  {BAUD_RATES.map((rate) => (
+                    <option key={rate} value={rate}>
+                      {rate} bps
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  {t('conn.slaveId')}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={247}
+                  value={slaveId}
+                  onChange={(e) => setSlaveId(Math.max(1, Math.min(247, Number(e.target.value) || 1)))}
+                  className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  {t('conn.pollInterval')}
+                </label>
+                <select
+                  value={pollIntervalMs}
+                  onChange={(e) => setPollIntervalMs(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
                 >
-                  <PlugZap className="w-4 h-4" />
-                  {t('conn.disconnectBtn')}
-                </button>
-              )}
+                  <option value={250}>250 ms</option>
+                  <option value={500}>500 ms</option>
+                  <option value={1000}>1000 ms</option>
+                  <option value={2000}>2000 ms</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {!connected ? (
+                  <button
+                    type="button"
+                    disabled={!serialSupported}
+                    onClick={() => void handleConnect()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    <Plug className="w-4 h-4" />
+                    {t('conn.connectBtn')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnect()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    <PlugZap className="w-4 h-4" />
+                    {t('conn.disconnectBtn')}
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="ml-auto flex items-center gap-3 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`w-2.5 h-2.5 rounded-full ${
-                    connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
-                  }`}
-                />
-                {portLabel ?? t('conn.notConnected')}
-              </span>
+            {/* Right column (snaps flush-left when wrapped onto a 2nd row) */}
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                {t('conn.modelAndWizardLabel')}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('dual')}
+                    className={`px-3 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                      mode === 'dual'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t('app.modeDual')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleModeChange('single')}
+                    className={`px-3 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                      mode === 'single'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t('app.modeSingle')}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setWizardOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  {t('app.wizardBtn')}
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -1237,13 +1428,18 @@ export default function App() {
         {/* Real-time Monitor Section */}
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Activity className="w-5 h-5 text-sky-400" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Activity className="w-5 h-5 text-sky-400 shrink-0" />
               <h2 className="text-base font-semibold text-white">
                 {t('monitor.title', {
                   endAddr: mode === 'dual' ? '0005H' : '0002H',
                 })}
               </h2>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${modeBadge.badgeClass}`}
+              >
+                {modeBadge.label}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1305,7 +1501,10 @@ export default function App() {
           </div>
 
           {/* Group Cards */}
-          <div className={`grid gap-4 ${mode === 'dual' ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
+          <div
+            ref={monitorCardsRef}
+            className={`grid gap-4 ${mode === 'dual' ? 'md:grid-cols-2' : 'grid-cols-1'}`}
+          >
             {/* Group A */}
             <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-4 space-y-3">
               <div className="flex items-center justify-between">
@@ -1502,341 +1701,605 @@ export default function App() {
           </div>
         </section>
 
-        {/* Workspace Tabs */}
-        <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+        {/* Unified Workspace: Static Curve Top + Tabbed Parameter Sections + Debug */}
+        <ParameterPanel
+          mode={mode}
+          slaveId={slaveId}
+          connected={connected}
+          deviceValues={deviceValues}
+          isReadingAll={isReadingAll}
+          writingAddr={writingAddr}
+          isWritingBatch={isWritingBatch}
+          lastSyncedAt={lastSyncedAt}
+          feedback={paramFeedback}
+          liveSliderWrite={liveSliderWrite}
+          onPendingSummaryChange={setPendingSummary}
+          writePendingRef={writePendingRef}
+          onToggleLiveSliderWrite={setLiveSliderWrite}
+          onProfileFeedback={(msg) => {
+            setErrorBanner(null);
+            setParamFeedback(msg);
+          }}
+          onProfileError={(msg) => setErrorBanner(msg)}
+          onSyncParams={handleSyncParams}
+          onWriteRegister={handleWriteParam}
+          onWriteBatch={handleWriteBatchParams}
+          onFactoryReset={handleFactoryReset}
+          debugContent={
+            <div className="grid lg:grid-cols-2 gap-5">
+              {/* 0x03 Read */}
+              <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+                <h2 className="text-base font-semibold text-white">
+                  {t('debug.readTitle')}
+                </h2>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      {t('debug.startAddrHex')}
+                    </label>
+                    <div className="flex items-center">
+                      <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                        0x
+                      </span>
+                      <input
+                        type="text"
+                        value={readStartHex}
+                        onChange={(e) =>
+                          setReadStartHex(
+                            e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4)
+                          )
+                        }
+                        className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      {t('debug.quantity')}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={125}
+                      value={readQuantity}
+                      onChange={(e) => setReadQuantity(Number(e.target.value) || 1)}
+                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => void handleManualRead()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    {t('debug.readBtn')}
+                  </button>
+                </div>
+
+                {readResult.length > 0 && (
+                  <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-950 text-slate-400 sticky top-0">
+                        <tr>
+                          <th className="text-left px-3 py-2 font-mono">
+                            {t('debug.colAddr')}
+                          </th>
+                          <th className="text-left px-3 py-2">{t('debug.colName')}</th>
+                          <th className="text-right px-3 py-2 font-mono">
+                            {t('debug.colDec')}
+                          </th>
+                          <th className="text-right px-3 py-2 font-mono">
+                            {t('debug.colHex')}
+                          </th>
+                          <th className="text-left px-3 py-2">{t('debug.colDesc')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {readResult.map((row) => {
+                          const def = getLocalizedRegisterDefinition(
+                            mode,
+                            row.addr,
+                            locale
+                          );
+                          const formatted = formatRegisterValue(
+                            def,
+                            row.value,
+                            locale
+                          );
+                          return (
+                            <tr key={row.addr} className="hover:bg-slate-800/40">
+                              <td className="px-3 py-1.5 font-mono text-sky-400 whitespace-nowrap">
+                                {row.addr.toString(16).toUpperCase().padStart(4, '0')}H
+                              </td>
+                              <td className="px-3 py-1.5 text-slate-200 whitespace-nowrap">
+                                {def ? (
+                                  def.name
+                                ) : (
+                                  <span className="text-amber-400">
+                                    {t('debug.outOfRange')}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-mono text-slate-100">
+                                {row.value}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-mono text-slate-400">
+                                0x{row.value.toString(16).toUpperCase().padStart(4, '0')}
+                              </td>
+                              <td className="px-3 py-1.5 text-slate-300">
+                                {def ? (
+                                  formatted
+                                ) : (
+                                  <span className="text-amber-400/90">
+                                    {t('debug.outOfRange')}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* 0x06 Write */}
+              <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+                <h2 className="text-base font-semibold text-white">
+                  {t('debug.writeTitle')}
+                </h2>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    {t('debug.quickPresetLabel', { modeName })}
+                  </label>
+                  <select
+                    value={selectedPresetIdx}
+                    onChange={(e) => {
+                      const idxStr = e.target.value;
+                      setSelectedPresetIdx(idxStr);
+                      if (idxStr === '') return;
+                      const preset = presets[Number(idxStr)];
+                      if (!preset) return;
+                      setWriteAddrHex(
+                        preset.addr.toString(16).toUpperCase().padStart(4, '0')
+                      );
+                      setWriteValue(String(preset.sampleValue));
+                    }}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200"
+                  >
+                    <option value="">{t('debug.quickPresetPlaceholder')}</option>
+                    {presets.map((p, idx) => (
+                      <option key={p.addr} value={String(idx)}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      {t('debug.targetAddrHex')}
+                    </label>
+                    <div className="flex items-center">
+                      <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                        0x
+                      </span>
+                      <input
+                        type="text"
+                        value={writeAddrHex}
+                        onChange={(e) => {
+                          setSelectedPresetIdx('');
+                          setWriteAddrHex(
+                            e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4)
+                          );
+                        }}
+                        className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      {t('debug.rawValue')}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={65535}
+                      value={writeValue}
+                      onChange={(e) => setWriteValue(e.target.value)}
+                      className="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => void handleManualWrite()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    {t('debug.writeBtn')}
+                  </button>
+                </div>
+
+                {/* Target register metadata hint */}
+                {Number.isNaN(parsedWriteAddr) ? (
+                  <div className="px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
+                    {t('debug.enterValidHexHint', { range: validRangeLabel })}
+                  </div>
+                ) : writeAddrDef ? (
+                  <div
+                    className={`px-3 py-2.5 rounded-lg border text-xs space-y-1 ${
+                      writeAddrDef.access === 'R'
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                        : 'bg-slate-950/80 border-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-sky-400">
+                        {writeAddrDef.addr.toString(16).toUpperCase().padStart(4, '0')}H
+                      </span>
+                      <span className="font-semibold text-white">
+                        {writeAddrDef.name}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-medium ${
+                          writeAddrDef.access === 'R'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        }`}
+                      >
+                        {writeAddrDef.access === 'R'
+                          ? t('debug.readOnlyBadge')
+                          : t('debug.readWriteBadge')}
+                      </span>
+                    </div>
+                    <div className="text-slate-300">{writeAddrDef.description}</div>
+                    {writeAddrDef.access === 'R' && (
+                      <div className="text-amber-300 font-medium">
+                        {t('debug.readOnlyWarning')}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                    {t('debug.outOfRangeWriteError', {
+                      addr: `${parsedWriteAddr
+                        .toString(16)
+                        .toUpperCase()
+                        .padStart(4, '0')}H`,
+                      modeName,
+                      range: validRangeLabel,
+                    })}
+                  </div>
+                )}
+
+                {writeFeedback && (
+                  <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
+                    {writeFeedback}
+                  </div>
+                )}
+              </section>
+            </div>
+          }
+        />
+
+        {/* Collapsible Raw RS-485 Console (collapsed by default) */}
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              aria-expanded={consoleExpanded}
+              onClick={() => setConsoleExpanded((v) => !v)}
+              className="flex flex-1 min-w-0 items-center gap-2 text-left cursor-pointer group"
+            >
+              <Terminal className="w-5 h-5 text-sky-400 shrink-0" />
+              <h2 className="text-base font-semibold text-white shrink-0">
+                {t('debug.consoleTitle')}
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 shrink-0">
+                {t('debug.logCount', { count: logs.length })}
+              </span>
+              {!consoleExpanded && logs.length > 0 && (
+                <span className="hidden sm:inline-block truncate font-mono text-xs text-slate-400">
+                  [{logs[logs.length - 1].timestamp}]{' '}
+                  {logs[logs.length - 1].direction}{' '}
+                  {logs[logs.length - 1].message}
+                </span>
+              )}
+              <span className="ml-auto inline-flex items-center gap-1 text-xs text-slate-400 group-hover:text-white shrink-0">
+                {consoleExpanded ? (
+                  <>
+                    <ChevronUp className="w-3.5 h-3.5" />
+                    {t('debug.consoleCollapse')}
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    {t('debug.consoleExpand')}
+                  </>
+                )}
+              </span>
+            </button>
+
+            {logs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setLogs([])}
+                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {t('debug.clearLogs')}
+              </button>
+            )}
+          </div>
+
+          {consoleExpanded && (
+            <div className="h-52 overflow-y-auto rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs space-y-1">
+              {logs.length === 0 ? (
+                <div className="text-slate-600">{t('debug.noLogs')}</div>
+              ) : (
+                logs.map((log) => (
+                  <div key={log.id} className="flex items-start gap-2">
+                    <span className="text-slate-500 shrink-0">[{log.timestamp}]</span>
+                    <span
+                      className={`shrink-0 font-bold w-10 ${
+                        log.direction === 'TX'
+                          ? 'text-sky-400'
+                          : log.direction === 'RX'
+                          ? 'text-emerald-400'
+                          : log.direction === 'ERR'
+                          ? 'text-rose-400'
+                          : 'text-amber-400'
+                      }`}
+                    >
+                      {log.direction}
+                    </span>
+                    <span className="text-slate-200 break-all">{log.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Sticky Top Dock: 3 uniform slim rows (Title Bar + Connection Bar + Monitor Bar) */}
+      <div
+        aria-hidden={!showStickyMonitor}
+        className={`fixed top-0 inset-x-0 z-40 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur-md shadow-xl transition-all duration-200 divide-y divide-slate-800/80 ${
+          showStickyMonitor
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : '-translate-y-full opacity-0 pointer-events-none'
+        }`}
+      >
+        {/* Row 1: Compact Title Bar (Logo + Title only + Scroll Top) */}
+        <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-11 py-1 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1 rounded-lg bg-slate-900 border border-slate-800 shrink-0">
+              <img
+                src="./sunstar-logo.png"
+                alt="SUNSTAR"
+                className="w-5 h-5 object-contain"
+              />
+            </div>
+            <span className="text-sm font-bold tracking-tight text-white truncate">
+              {t('app.title')}
+            </span>
+          </div>
+
           <button
             type="button"
-            onClick={() => setActiveTab('params')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer ${
-              activeTab === 'params'
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer shrink-0"
           >
-            <Sliders className="w-4 h-4" />
-            {t('tab.params')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('debug')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer ${
-              activeTab === 'debug'
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-            }`}
-          >
-            <Wrench className="w-4 h-4" />
-            {t('tab.debug')}
+            <ArrowUp className="w-3 h-3" />
+            {t('sticky.scrollTop')}
           </button>
         </div>
 
-        {activeTab === 'params' ? (
-          <ParameterPanel
-            mode={mode}
-            slaveId={slaveId}
-            connected={connected}
-            deviceValues={deviceValues}
-            isReadingAll={isReadingAll}
-            writingAddr={writingAddr}
-            isWritingBatch={isWritingBatch}
-            lastSyncedAt={lastSyncedAt}
-            feedback={paramFeedback}
-            liveSliderWrite={liveSliderWrite}
-            onToggleLiveSliderWrite={setLiveSliderWrite}
-            onProfileFeedback={(msg) => {
-              setErrorBanner(null);
-              setParamFeedback(msg);
-            }}
-            onProfileError={(msg) => setErrorBanner(msg)}
-            onReadAll={handleReadAllParams}
-            onWriteRegister={handleWriteParam}
-            onWriteBatch={handleWriteBatchParams}
-            onFactoryReset={handleFactoryReset}
-          />
-        ) : (
-          /* Manual Read (0x03) & Write (0x06) */
-          <div className="grid lg:grid-cols-2 gap-5">
-          {/* 0x03 Read */}
-          <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-            <h2 className="text-base font-semibold text-white">
-              {t('debug.readTitle')}
-            </h2>
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  {t('debug.startAddrHex')}
-                </label>
-                <div className="flex items-center">
-                  <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
-                    0x
-                  </span>
-                  <input
-                    type="text"
-                    value={readStartHex}
-                    onChange={(e) => setReadStartHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4))}
-                    className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  {t('debug.quantity')}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={125}
-                  value={readQuantity}
-                  onChange={(e) => setReadQuantity(Number(e.target.value) || 1)}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={!connected}
-                onClick={() => void handleManualRead()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
-              >
-                <RefreshCw className="w-4 h-4" />
-                {t('debug.readBtn')}
-              </button>
-            </div>
-
-            {readResult.length > 0 && (
-              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-800">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-950 text-slate-400 sticky top-0">
-                    <tr>
-                      <th className="text-left px-3 py-2 font-mono">{t('debug.colAddr')}</th>
-                      <th className="text-left px-3 py-2">{t('debug.colName')}</th>
-                      <th className="text-right px-3 py-2 font-mono">{t('debug.colDec')}</th>
-                      <th className="text-right px-3 py-2 font-mono">{t('debug.colHex')}</th>
-                      <th className="text-left px-3 py-2">{t('debug.colDesc')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {readResult.map((row) => {
-                      const def = getLocalizedRegisterDefinition(mode, row.addr, locale);
-                      const formatted = formatRegisterValue(def, row.value, locale);
-                      return (
-                        <tr key={row.addr} className="hover:bg-slate-800/40">
-                          <td className="px-3 py-1.5 font-mono text-sky-400 whitespace-nowrap">
-                            {row.addr.toString(16).toUpperCase().padStart(4, '0')}H
-                          </td>
-                          <td className="px-3 py-1.5 text-slate-200 whitespace-nowrap">
-                            {def ? (
-                              def.name
-                            ) : (
-                              <span className="text-amber-400">
-                                {t('debug.outOfRange')}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-1.5 text-right font-mono text-slate-100">
-                            {row.value}
-                          </td>
-                          <td className="px-3 py-1.5 text-right font-mono text-slate-400">
-                            0x{row.value.toString(16).toUpperCase().padStart(4, '0')}
-                          </td>
-                          <td className="px-3 py-1.5 text-slate-300">
-                            {def ? (
-                              formatted
-                            ) : (
-                              <span className="text-amber-400/90">
-                                {t('debug.outOfRange')}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {/* 0x06 Write */}
-          <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-            <h2 className="text-base font-semibold text-white">
-              {t('debug.writeTitle')}
-            </h2>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                {t('debug.quickPresetLabel', { modeName })}
-              </label>
+        {/* Row 2: Compact Connection Bar (Baud Rate + Slave ID + Connect/Disconnect + Status) */}
+        <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-11 py-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 text-xs">
+              <span className="text-slate-400 hidden sm:inline">
+                {t('conn.baudRate')}
+              </span>
               <select
-                value={selectedPresetIdx}
-                onChange={(e) => {
-                  const idxStr = e.target.value;
-                  setSelectedPresetIdx(idxStr);
-                  if (idxStr === '') return;
-                  const preset = presets[Number(idxStr)];
-                  if (!preset) return;
-                  setWriteAddrHex(preset.addr.toString(16).toUpperCase().padStart(4, '0'));
-                  setWriteValue(String(preset.sampleValue));
-                }}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200"
+                value={baudRate}
+                disabled={connected}
+                aria-label={t('conn.baudRate')}
+                onChange={(e) => setBaudRate(Number(e.target.value))}
+                className="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-100 disabled:opacity-50"
               >
-                <option value="">{t('debug.quickPresetPlaceholder')}</option>
-                {presets.map((p, idx) => (
-                  <option key={p.addr} value={String(idx)}>
-                    {p.label}
+                {BAUD_RATES.map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate} bps
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  {t('debug.targetAddrHex')}
-                </label>
-                <div className="flex items-center">
-                  <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
-                    0x
-                  </span>
-                  <input
-                    type="text"
-                    value={writeAddrHex}
-                    onChange={(e) => {
-                      setSelectedPresetIdx('');
-                      setWriteAddrHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4));
-                    }}
-                    className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
-                  />
-                </div>
-              </div>
+            <div className="inline-flex items-center gap-1.5 text-xs">
+              <span className="text-slate-400 hidden sm:inline">ID</span>
+              <input
+                type="number"
+                min={1}
+                max={247}
+                aria-label={t('conn.slaveId')}
+                value={slaveId}
+                onChange={(e) =>
+                  setSlaveId(
+                    Math.max(1, Math.min(247, Number(e.target.value) || 1))
+                  )
+                }
+                className="w-16 bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs font-mono text-slate-100"
+              />
+            </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  {t('debug.rawValue')}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={65535}
-                  value={writeValue}
-                  onChange={(e) => setWriteValue(e.target.value)}
-                  className="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
-                />
-              </div>
-
+            {!connected ? (
               <button
                 type="button"
-                disabled={!connected}
-                onClick={() => void handleManualWrite()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                disabled={!serialSupported}
+                onClick={() => void handleConnect()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
               >
-                <Send className="w-4 h-4" />
-                {t('debug.writeBtn')}
+                <Plug className="w-3 h-3" />
+                {t('conn.connectBtn')}
               </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleDisconnect()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition cursor-pointer"
+              >
+                <PlugZap className="w-3 h-3" />
+                {t('conn.disconnectBtn')}
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+              }`}
+            />
+            <span className="truncate max-w-44">
+              {portLabel ?? t('conn.notConnected')}
+            </span>
+          </div>
+        </div>
+
+        {/* Row 3: Compact Monitor Bar (Mode badge + A/B readouts + Polling + Quick Sync) */}
+        <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-11 py-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium shrink-0 ${modeBadge.badgeClass}`}
+            >
+              {modeBadge.label}
+            </span>
+
+            {/* Compact A / Single card */}
+            <div className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+              <span className="font-semibold text-sky-400">
+                {mode === 'dual'
+                  ? t('sticky.groupAShort')
+                  : t('sticky.singleShort')}
+              </span>
+              <span className="font-mono font-bold text-white">
+                {monitor ? `${monitor.currentAMa}` : '----'}
+                <span className="text-[11px] font-normal text-slate-400 ml-0.5">
+                  mA
+                </span>
+              </span>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono font-semibold text-sky-300">
+                {monitor ? `${monitor.signalAPercent.toFixed(1)}%` : '--%'}
+              </span>
+              {statusAInfo && (
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                    statusAInfo.isError ? 'text-rose-400' : 'text-emerald-400'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      statusAInfo.isError ? 'bg-rose-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                  {statusAInfo.label}
+                </span>
+              )}
             </div>
 
-            {/* Target register metadata hint */}
-            {Number.isNaN(parsedWriteAddr) ? (
-              <div className="px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
-                {t('debug.enterValidHexHint', { range: validRangeLabel })}
-              </div>
-            ) : writeAddrDef ? (
-              <div
-                className={`px-3 py-2.5 rounded-lg border text-xs space-y-1 ${
-                  writeAddrDef.access === 'R'
-                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                    : 'bg-slate-950/80 border-slate-800 text-slate-300'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-semibold text-sky-400">
-                    {writeAddrDef.addr.toString(16).toUpperCase().padStart(4, '0')}H
+            {/* Compact B card (dual mode) */}
+            {mode === 'dual' && (
+              <div className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+                <span className="font-semibold text-indigo-400">
+                  {t('sticky.groupBShort')}
+                </span>
+                <span className="font-mono font-bold text-white">
+                  {monitor?.currentBMa !== undefined
+                    ? `${monitor.currentBMa}`
+                    : '----'}
+                  <span className="text-[11px] font-normal text-slate-400 ml-0.5">
+                    mA
                   </span>
-                  <span className="font-semibold text-white">{writeAddrDef.name}</span>
+                </span>
+                <span className="text-slate-600">·</span>
+                <span className="font-mono font-semibold text-indigo-300">
+                  {monitor?.signalBPercent !== undefined
+                    ? `${monitor.signalBPercent.toFixed(1)}%`
+                    : '--%'}
+                </span>
+                {statusBInfo && (
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-medium ${
-                      writeAddrDef.access === 'R'
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                      statusBInfo.isError ? 'text-rose-400' : 'text-emerald-400'
                     }`}
                   >
-                    {writeAddrDef.access === 'R'
-                      ? t('debug.readOnlyBadge')
-                      : t('debug.readWriteBadge')}
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        statusBInfo.isError ? 'bg-rose-400' : 'bg-emerald-400'
+                      }`}
+                    />
+                    {statusBInfo.label}
                   </span>
-                </div>
-                <div className="text-slate-300">{writeAddrDef.description}</div>
-                {writeAddrDef.access === 'R' && (
-                  <div className="text-amber-300 font-medium">
-                    {t('debug.readOnlyWarning')}
-                  </div>
                 )}
               </div>
-            ) : (
-              <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-                {t('debug.outOfRangeWriteError', {
-                  addr: `${parsedWriteAddr.toString(16).toUpperCase().padStart(4, '0')}H`,
-                  modeName,
-                  range: validRangeLabel,
-                })}
-              </div>
             )}
+          </div>
 
-            {writeFeedback && (
-              <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
-                {writeFeedback}
-              </div>
-            )}
-          </section>
-        </div>
-        )}
-
-        {/* Raw RS-485 Console */}
-        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-slate-400" />
-              <h2 className="text-sm font-semibold text-white">
-                {t('debug.consoleTitle')}
-              </h2>
-            </div>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setLogs([])}
-              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+              disabled={!connected}
+              onClick={togglePolling}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
+                polling
+                  ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              {t('debug.clearLogs')}
+              {polling ? (
+                <Square className="w-3 h-3" />
+              ) : (
+                <Play className="w-3 h-3" />
+              )}
+              {polling ? t('monitor.stopPolling') : t('monitor.startPolling')}
             </button>
-          </div>
 
-          <div className="h-52 overflow-y-auto rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs space-y-1">
-            {logs.length === 0 ? (
-              <div className="text-slate-600">{t('debug.noLogs')}</div>
-            ) : (
-              logs.map((log) => (
-                <div key={log.id} className="flex items-start gap-2">
-                  <span className="text-slate-500 shrink-0">[{log.timestamp}]</span>
-                  <span
-                    className={`shrink-0 font-bold w-10 ${
-                      log.direction === 'TX'
-                        ? 'text-sky-400'
-                        : log.direction === 'RX'
-                        ? 'text-emerald-400'
-                        : log.direction === 'ERR'
-                        ? 'text-rose-400'
-                        : 'text-amber-400'
-                    }`}
-                  >
-                    {log.direction}
-                  </span>
-                  <span className="text-slate-200 break-all">{log.message}</span>
-                </div>
-              ))
+            {pendingSummary.count > 0 && (
+              <button
+                type="button"
+                disabled={
+                  !connected ||
+                  isReadingAll ||
+                  isWritingBatch ||
+                  writingAddr !== null ||
+                  pendingSummary.hasError
+                }
+                onClick={() => writePendingRef.current?.()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${
+                    isReadingAll || isWritingBatch ? 'animate-spin' : ''
+                  }`}
+                />
+                {t('params.syncBtnWithChanges', { count: pendingSummary.count })}
+              </button>
             )}
           </div>
-        </section>
+        </div>
       </div>
 
       <CsvExportModal
@@ -1864,7 +2327,9 @@ export default function App() {
       {renderedError && (
         <div
           aria-live="assertive"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,38rem)] pointer-events-none"
+          className={`fixed left-1/2 -translate-x-1/2 z-50 w-[min(92vw,38rem)] pointer-events-none transition-all duration-200 ${
+            showStickyMonitor ? 'top-36' : 'top-4'
+          }`}
         >
           <div
             className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-900/95 backdrop-blur-md border border-rose-500/45 shadow-2xl text-rose-200 text-sm transition-all duration-300 ${

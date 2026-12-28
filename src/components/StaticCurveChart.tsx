@@ -62,6 +62,7 @@ const PLOT_W = SVG_W - PAD_LEFT - PAD_RIGHT;
 const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 const Y_MAX_A = 3.0;
 const Y_TICKS = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+const CURVE_EXPANDED_STORAGE_KEY = 'sunstar-modbus-webapp:curve-expanded:v1';
 
 const TOPOLOGY_META: Record<
   DualControlTopology,
@@ -155,8 +156,29 @@ export default function StaticCurveChart({
 }: StaticCurveChartProps) {
   const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [expanded, setExpanded] = useState<boolean>(true);
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(CURVE_EXPANDED_STORAGE_KEY);
+      if (saved === '0') return false;
+      if (saved === '1') return true;
+    } catch {
+      // Ignore storage access errors
+    }
+    return true;
+  });
   const isExpanded = embedded || expanded;
+
+  const handleToggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(CURVE_EXPANDED_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  };
   const [showA, setShowA] = useState<boolean>(true);
   const [showB, setShowB] = useState<boolean>(true);
   const [hoverPct, setHoverPct] = useState<number | null>(null);
@@ -382,10 +404,10 @@ export default function StaticCurveChart({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <TrendingUp className="w-4 h-4 text-sky-400" />
-          <h3 className="text-sm font-semibold text-white">
+          <TrendingUp className="w-5 h-5 text-sky-400 shrink-0" />
+          <h2 className="text-base font-semibold text-white">
             {t('curve.title')}
-          </h3>
+          </h2>
           {mode === 'dual' && hasAnyCurveData && (
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${topologyMeta.badgeClass}`}
@@ -497,7 +519,7 @@ export default function StaticCurveChart({
           {!embedded && (
             <button
               type="button"
-              onClick={() => setExpanded((v) => !v)}
+              onClick={handleToggleExpanded}
               aria-expanded={expanded}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
             >

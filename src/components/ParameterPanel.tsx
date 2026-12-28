@@ -1,14 +1,22 @@
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type MutableRefObject,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Download,
   FileDown,
   FileUp,
+  RefreshCw,
   RotateCcw,
   Save,
   Sliders,
-  Upload,
+  Wrench,
 } from 'lucide-react';
 import {
   buildControllerProfile,
@@ -37,6 +45,14 @@ export interface ParameterBatchItem {
   rawValue: number;
 }
 
+export type ParameterSectionId =
+  | 'system'
+  | 'channelA'
+  | 'channelB'
+  | 'pid'
+  | 'output'
+  | 'debug';
+
 interface ParameterPanelProps {
   mode: ControllerMode;
   slaveId: number;
@@ -48,10 +64,16 @@ interface ParameterPanelProps {
   lastSyncedAt: string | null;
   feedback: string | null;
   liveSliderWrite: boolean;
+  debugContent: ReactNode;
+  onPendingSummaryChange?: (summary: {
+    count: number;
+    hasError: boolean;
+  }) => void;
+  writePendingRef?: MutableRefObject<(() => void) | null>;
   onToggleLiveSliderWrite: (enabled: boolean) => void;
   onProfileFeedback: (message: string) => void;
   onProfileError: (message: string) => void;
-  onReadAll: () => Promise<void>;
+  onSyncParams: (items: ParameterBatchItem[]) => Promise<void>;
   onWriteRegister: (def: RegisterDefinition, rawValue: number) => Promise<void>;
   onWriteBatch: (items: ParameterBatchItem[]) => Promise<void>;
   onFactoryReset: (def: RegisterDefinition) => Promise<void>;
@@ -378,16 +400,35 @@ export default function ParameterPanel({
   lastSyncedAt,
   feedback,
   liveSliderWrite,
+  debugContent,
+  onPendingSummaryChange,
+  writePendingRef,
   onToggleLiveSliderWrite,
   onProfileFeedback,
   onProfileError,
-  onReadAll,
+  onSyncParams,
   onWriteRegister,
   onWriteBatch,
   onFactoryReset,
 }: ParameterPanelProps) {
   const { locale, t } = useI18n();
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [activeSection, setActiveSection] = useState<ParameterSectionId>(() =>
+    mode === 'dual' ? 'system' : 'output'
+  );
+
+  useEffect(() => {
+    if (mode === 'dual' && activeSection === 'output') {
+      setActiveSection('system');
+    } else if (
+      mode === 'single' &&
+      (activeSection === 'channelA' ||
+        activeSection === 'channelB' ||
+        activeSection === 'pid')
+    ) {
+      setActiveSection('output');
+    }
+  }, [mode, activeSection]);
 
   const prevModeRef = useRef<ControllerMode>(mode);
   const prevSyncedAtRef = useRef<string | null>(lastSyncedAt);
@@ -520,6 +561,56 @@ export default function ParameterPanel({
       Object.values(parsedMap).some((p) => p.error !== null),
     [crossErrors, parsedMap]
   );
+
+  const sectionBadges = useMemo(() => {
+    const counts: Record<
+      Exclude<ParameterSectionId, 'debug'>,
+      { dirtyCount: number; errorCount: number }
+    > = {
+      system: { dirtyCount: 0, errorCount: 0 },
+      channelA: { dirtyCount: 0, errorCount: 0 },
+      channelB: { dirtyCount: 0, errorCount: 0 },
+      pid: { dirtyCount: 0, errorCount: 0 },
+      output: { dirtyCount: 0, errorCount: 0 },
+    };
+
+    for (const def of editableRegisters) {
+      const group = def.group;
+      if (group === 'monitor') continue;
+      const parsed = parsedMap[def.addr];
+      const crossError = crossErrors[def.addr];
+      if (crossError || (parsed && parsed.error !== null)) {
+        counts[group].errorCount += 1;
+      } else if (
+        parsed &&
+        parsed.raw !== null &&
+        (deviceValues[def.addr] === undefined ||
+          parsed.raw !== deviceValues[def.addr])
+      ) {
+        counts[group].dirtyCount += 1;
+      }
+    }
+    return counts;
+  }, [editableRegisters, parsedMap, crossErrors, deviceValues]);
+
+  useEffect(() => {
+    onPendingSummaryChange?.({
+      count: dirtyItems.length,
+      hasError: hasAnyError,
+    });
+  }, [dirtyItems.length, hasAnyError, onPendingSummaryChange]);
+
+  useEffect(() => {
+    if (!writePendingRef) return;
+    writePendingRef.current = () => {
+      if (dirtyItems.length > 0 && !hasAnyError) {
+        void onSyncParams(dirtyItems);
+      }
+    };
+    return () => {
+      writePendingRef.current = null;
+    };
+  }, [writePendingRef, dirtyItems, hasAnyError, onSyncParams]);
 
   const hasSyncedValues = useMemo(
     () => editableRegisters.some((def) => deviceValues[def.addr] !== undefined),
@@ -788,9 +879,44 @@ export default function ParameterPanel({
     });
   };
 
+  const paramTabs: Array<{
+    id: Exclude<ParameterSectionId, 'debug'>;
+    label: string;
+    dirtyCount: number;
+    errorCount: number;
+  }> =
+    mode === 'dual'
+      ? [
+          { id: 'system', label: t('nav.system'), ...sectionBadges.system },
+          { id: 'channelA', label: t('nav.channelA'), ...sectionBadges.channelA },
+          { id: 'channelB', label: t('nav.channelB'), ...sectionBadges.channelB },
+          { id: 'pid', label: t('nav.pid'), ...sectionBadges.pid },
+        ]
+      : [
+          { id: 'output', label: t('nav.output'), ...sectionBadges.output },
+          { id: 'system', label: t('nav.systemSingle'), ...sectionBadges.system },
+        ];
+
   return (
     <div className="space-y-5">
-      {/* Top Toolbar */}
+      {/* Static Curve placed directly under Real-time Monitor */}
+      {activeSection !== 'debug' && (
+        <StaticCurveChart
+          mode={mode}
+          topology={draftTopology}
+          topologyChangedFromSaved={topologyChangedFromSaved}
+          connected={connected}
+          busy={busy}
+          pendingCurveChangesCount={curveDirtyItems.length}
+          channelA={channelACurve}
+          channelB={channelBCurve}
+          onDragChange={handleCurveDragChange}
+          onApplyCurve={handleApplyCurve}
+          onResetCurve={handleResetCurve}
+        />
+      )}
+
+      {/* Unified Action Toolbar + Category Navigation Bar */}
       <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -810,34 +936,25 @@ export default function ParameterPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!connected || busy}
-              onClick={() => void onReadAll()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
+              disabled={!connected || busy || hasAnyError}
+              title={hasAnyError ? t('params.syncFixErrorTitle') : undefined}
+              onClick={() => void onSyncParams(dirtyItems)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-sm font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                dirtyItems.length > 0
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : 'bg-sky-600 hover:bg-sky-500'
+              }`}
             >
-              <Download className="w-4 h-4" />
-              {isReadingAll ? t('params.readingBtn') : t('params.readAllBtn')}
-            </button>
-
-            <button
-              type="button"
-              disabled={!connected || busy || dirtyItems.length === 0 || hasAnyError}
-              onClick={() => void onWriteBatch(dirtyItems)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Upload className="w-4 h-4" />
-              {isWritingBatch
-                ? t('params.writingBatchBtn')
-                : t('params.writeChangesBtn', { count: dirtyItems.length })}
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || (dirtyItems.length === 0 && !hasAnyError)}
-              onClick={handleDiscardChanges}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
-            >
-              <RotateCcw className="w-4 h-4" />
-              {t('params.discardBtn')}
+              <RefreshCw
+                className={`w-4 h-4 ${
+                  isReadingAll || isWritingBatch ? 'animate-spin' : ''
+                }`}
+              />
+              {isReadingAll || isWritingBatch
+                ? t('params.syncingBtn')
+                : dirtyItems.length > 0
+                ? t('params.syncBtnWithChanges', { count: dirtyItems.length })
+                : t('params.syncBtn')}
             </button>
 
             <div className="h-6 w-px bg-slate-800 hidden sm:block" />
@@ -882,127 +999,182 @@ export default function ParameterPanel({
             <span>{feedback}</span>
           </div>
         )}
+
+        {/* Section Navigation Tabs */}
+        <nav
+          role="tablist"
+          className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/90"
+        >
+          {paramTabs.map((tab) => {
+            const isActive = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveSection(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
+                  isActive
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'bg-slate-950/70 text-slate-300 hover:text-white hover:bg-slate-800/80 border border-slate-800'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.dirtyCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold ${
+                      isActive
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    }`}
+                  >
+                    {tab.dirtyCount}
+                  </span>
+                )}
+                {tab.errorCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                )}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            disabled={busy || (dirtyItems.length === 0 && !hasAnyError)}
+            onClick={handleDiscardChanges}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs sm:text-sm transition cursor-pointer disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {t('params.discardBtn')}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'debug'}
+            aria-label={t('nav.debug')}
+            title={t('nav.debug')}
+            onClick={() => setActiveSection('debug')}
+            className={`ml-auto inline-flex items-center justify-center p-2.5 rounded-lg transition cursor-pointer ${
+              activeSection === 'debug'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'bg-slate-950/70 text-slate-300 hover:text-white hover:bg-slate-800/80 border border-slate-800'
+            }`}
+          >
+            <Wrench className="w-4 h-4" />
+          </button>
+        </nav>
       </section>
 
-      {/* System / Communication Card */}
-      <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-white">
-            {mode === 'dual' ? t('params.sysCommTitle') : t('params.sysCtrlTitle')}
-          </h3>
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={liveSliderWrite}
-                onChange={(e) => onToggleLiveSliderWrite(e.target.checked)}
-                className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
-              />
-              <span>{t('params.liveSlider150ms')}</span>
-            </label>
-            <span className="text-xs text-slate-400">
-              {t('params.autoSaveNote')}
-            </span>
-          </div>
-        </div>
-
-        <div className="grid gap-2.5 md:grid-cols-2">{renderRows(systemRegs)}</div>
-
-        {factoryResetDef && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-rose-500/5 border border-rose-500/30 p-3 mt-2">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 font-mono text-[11px] text-rose-300">
-                  {formatAddrHex(factoryResetDef.addr)}
-                </span>
-                <span className="text-sm font-semibold text-rose-200">
-                  {factoryResetDef.name}
-                </span>
-              </div>
-              <p className="text-xs text-rose-300/80">{factoryResetDef.description}</p>
-            </div>
-            <button
-              type="button"
-              disabled={!connected || busy}
-              onClick={() => void onFactoryReset(factoryResetDef)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-medium transition shrink-0 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <AlertTriangle className="w-3.5 h-3.5" />
-              {t('params.factoryResetBtn', { addr: formatAddrHex(factoryResetDef.addr) })}
-            </button>
-          </div>
-        )}
-      </section>
-
-      <StaticCurveChart
-        mode={mode}
-        topology={draftTopology}
-        topologyChangedFromSaved={topologyChangedFromSaved}
-        connected={connected}
-        busy={busy}
-        pendingCurveChangesCount={curveDirtyItems.length}
-        channelA={channelACurve}
-        channelB={channelBCurve}
-        onDragChange={handleCurveDragChange}
-        onApplyCurve={handleApplyCurve}
-        onResetCurve={handleResetCurve}
-      />
-
-      {mode === 'dual' ? (
-        <>
-          {/* Channel A & B Output Parameters */}
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-sky-400">
-                  {t('params.groupAOutput')}
-                </h3>
-                <Save className="w-4 h-4 text-slate-500" />
-              </div>
-              <div className="space-y-2.5">{renderRows(channelARegs)}</div>
-            </section>
-
-            <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-indigo-400">
-                  {t('params.groupBOutput')}
-                </h3>
-                <Save className="w-4 h-4 text-slate-500" />
-              </div>
-              <div className="space-y-2.5">{renderRows(channelBRegs)}</div>
-            </section>
-          </div>
-
-          {/* PID Feedback Parameters */}
-          <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-white">
-              {t('params.pidTitle')}
-            </h3>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-sky-400">
-                  {t('params.pidA')}
-                </div>
-                <div className="space-y-2">{renderRows(pidARegs)}</div>
-              </div>
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-indigo-400">
-                  {t('params.pidB')}
-                </div>
-                <div className="space-y-2">{renderRows(pidBRegs)}</div>
-              </div>
-            </div>
-          </section>
-        </>
-      ) : (
-        /* Single Controller Output Parameters */
+      {/* Active Section Content Only */}
+      {activeSection === 'system' && (
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-          <h3 className="text-sm font-semibold text-sky-400">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-white">
+              {mode === 'dual' ? t('params.sysCommTitle') : t('params.sysCtrlTitle')}
+            </h3>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={liveSliderWrite}
+                  onChange={(e) => onToggleLiveSliderWrite(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
+                />
+                <span>{t('params.liveSlider150ms')}</span>
+              </label>
+              <span className="text-xs text-slate-400">
+                {t('params.autoSaveNote')}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 md:grid-cols-2">{renderRows(systemRegs)}</div>
+
+          {factoryResetDef && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-rose-500/5 border border-rose-500/30 p-3 mt-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 font-mono text-[11px] text-rose-300">
+                    {formatAddrHex(factoryResetDef.addr)}
+                  </span>
+                  <span className="text-sm font-semibold text-rose-200">
+                    {factoryResetDef.name}
+                  </span>
+                </div>
+                <p className="text-xs text-rose-300/80">{factoryResetDef.description}</p>
+              </div>
+              <button
+                type="button"
+                disabled={!connected || busy}
+                onClick={() => void onFactoryReset(factoryResetDef)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-medium transition shrink-0 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {t('params.factoryResetBtn', { addr: formatAddrHex(factoryResetDef.addr) })}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mode === 'dual' && activeSection === 'channelA' && (
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-sky-400">
+              {t('params.groupAOutput')}
+            </h3>
+            <Save className="w-4 h-4 text-slate-500" />
+          </div>
+          <div className="grid gap-2.5 md:grid-cols-2">{renderRows(channelARegs)}</div>
+        </section>
+      )}
+
+      {mode === 'dual' && activeSection === 'channelB' && (
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-indigo-400">
+              {t('params.groupBOutput')}
+            </h3>
+            <Save className="w-4 h-4 text-slate-500" />
+          </div>
+          <div className="grid gap-2.5 md:grid-cols-2">{renderRows(channelBRegs)}</div>
+        </section>
+      )}
+
+      {mode === 'dual' && activeSection === 'pid' && (
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <h3 className="text-base font-semibold text-white">
+            {t('params.pidTitle')}
+          </h3>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-sky-400">
+                {t('params.pidA')}
+              </div>
+              <div className="space-y-2">{renderRows(pidARegs)}</div>
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-indigo-400">
+                {t('params.pidB')}
+              </div>
+              <div className="space-y-2">{renderRows(pidBRegs)}</div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {mode === 'single' && activeSection === 'output' && (
+        <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+          <h3 className="text-base font-semibold text-sky-400">
             {t('params.singleOutputTitle')}
           </h3>
           <div className="grid gap-2.5 md:grid-cols-2">{renderRows(outputRegs)}</div>
         </section>
       )}
+
+      {activeSection === 'debug' && debugContent}
     </div>
   );
 }
