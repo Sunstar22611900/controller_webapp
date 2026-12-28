@@ -20,7 +20,7 @@ const MAX_RX_BUFFER_BYTES = 4096;
 const MIN_INTER_FRAME_MS = 20;
 
 const MODBUS_EXCEPTION_MESSAGES: Record<number, string> = {
-  0x01: '非法功能碼 (Illegal Function)',
+  0x01: '參數值超出範圍、位址無效或不支援的功能碼 (0x01)',
   0x02: '非法資料位址 (Illegal Data Address)',
   0x03: '非法資料值 (Illegal Data Value)',
   0x04: '從機設備故障 (Slave Device Failure)',

@@ -17,12 +17,19 @@ import {
 } from '../modbus/profile';
 import {
   type ControllerMode,
+  type DualControlTopology,
+  getDualControlTopology,
   getPhysicalRangeLabel,
   getRegisters,
   physicalStringToRaw,
   rawToPhysicalString,
   type RegisterDefinition,
 } from '../modbus/registers';
+import StaticCurveChart, {
+  type ChannelCurveConfig,
+  type CurveDragPatch,
+  type CurvePointParams,
+} from './StaticCurveChart';
 
 export interface ParameterBatchItem {
   def: RegisterDefinition;
@@ -601,6 +608,155 @@ export default function ParameterPanel({
   );
   const outputRegs = editableRegisters.filter((r) => r.group === 'output');
 
+  const {
+    channelACurve,
+    channelBCurve,
+    draftTopology,
+    topologyChangedFromSaved,
+  } = useMemo(() => {
+    const buildParams = (
+      maxAddr: number,
+      minAddr: number,
+      deadbandAddr: number
+    ): { saved: CurvePointParams | null; draft: CurvePointParams | null } => {
+      const savedMax = deviceValues[maxAddr];
+      const savedMin = deviceValues[minAddr];
+      const savedDb = deviceValues[deadbandAddr];
+      const saved =
+        savedMax !== undefined && savedMin !== undefined && savedDb !== undefined
+          ? { minA: savedMin / 100, maxA: savedMax / 100, deadbandPct: savedDb }
+          : null;
+
+      const draftMax = parsedMap[maxAddr]?.raw ?? savedMax ?? null;
+      const draftMin = parsedMap[minAddr]?.raw ?? savedMin ?? null;
+      const draftDb = parsedMap[deadbandAddr]?.raw ?? savedDb ?? null;
+      const draft =
+        draftMax !== null && draftMin !== null && draftDb !== null
+          ? { minA: draftMin / 100, maxA: draftMax / 100, deadbandPct: draftDb }
+          : null;
+
+      return { saved, draft };
+    };
+
+    const aAddrs =
+      mode === 'dual'
+        ? { max: 0x0010, min: 0x0011, db: 0x0014 }
+        : { max: 0x0008, min: 0x0009, db: 0x000d };
+    const aParams = buildParams(aAddrs.max, aAddrs.min, aAddrs.db);
+    const channelA: ChannelCurveConfig = {
+      label: mode === 'dual' ? 'A 組' : '輸出曲線',
+      strokeHex: '#38bdf8',
+      badgeClassName: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
+      saved: aParams.saved,
+      draft: aParams.draft,
+    };
+
+    if (mode !== 'dual') {
+      return {
+        channelACurve: channelA,
+        channelBCurve: undefined,
+        draftTopology: 'mode1' as DualControlTopology,
+        topologyChangedFromSaved: false,
+      };
+    }
+
+    const savedInputA = deviceValues[0x000e];
+    const savedInputB = deviceValues[0x0018];
+    const draftInputA = parsedMap[0x000e]?.raw ?? savedInputA;
+    const draftInputB = parsedMap[0x0018]?.raw ?? savedInputB;
+    const savedTopo = getDualControlTopology(savedInputA, savedInputB);
+    const draftTopo = getDualControlTopology(draftInputA, draftInputB);
+    const topoChanged =
+      savedInputA !== undefined &&
+      savedInputB !== undefined &&
+      savedTopo !== draftTopo;
+
+    const bParams = buildParams(0x001a, 0x001b, 0x001e);
+    const channelB: ChannelCurveConfig = {
+      label: 'B 組',
+      strokeHex: '#818cf8',
+      badgeClassName: 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
+      saved: bParams.saved,
+      draft: bParams.draft,
+    };
+
+    return {
+      channelACurve: channelA,
+      channelBCurve: channelB,
+      draftTopology: draftTopo,
+      topologyChangedFromSaved: topoChanged,
+    };
+  }, [mode, deviceValues, parsedMap]);
+
+  const curveAddrs = useMemo(() => {
+    const set = new Set<number>(
+      mode === 'dual'
+        ? [0x0010, 0x0011, 0x0014]
+        : [0x0008, 0x0009, 0x000d]
+    );
+    if (mode === 'dual' && draftTopology !== 'mode1') {
+      set.add(0x001a);
+      set.add(0x001b);
+      set.add(0x001e);
+    }
+    return set;
+  }, [mode, draftTopology]);
+
+  const curveDirtyItems = useMemo(
+    () => dirtyItems.filter((item) => curveAddrs.has(item.def.addr)),
+    [dirtyItems, curveAddrs]
+  );
+
+  const handleCurveDragChange = (
+    channel: 'A' | 'B',
+    patch: CurveDragPatch
+  ) => {
+    const addrs =
+      mode === 'dual'
+        ? channel === 'A'
+          ? { max: 0x0010, min: 0x0011, db: 0x0014 }
+          : { max: 0x001a, min: 0x001b, db: 0x001e }
+        : { max: 0x0008, min: 0x0009, db: 0x000d };
+
+    setDrafts((prev) => {
+      const next = { ...prev };
+      if (patch.minRaw !== undefined) {
+        const def = registers.find((r) => r.addr === addrs.min);
+        if (def) next[addrs.min] = formatDraftFromRaw(def, patch.minRaw);
+      }
+      if (patch.maxRaw !== undefined) {
+        const def = registers.find((r) => r.addr === addrs.max);
+        if (def) next[addrs.max] = formatDraftFromRaw(def, patch.maxRaw);
+      }
+      if (patch.deadbandPct !== undefined) {
+        const def = registers.find((r) => r.addr === addrs.db);
+        if (def) next[addrs.db] = formatDraftFromRaw(def, patch.deadbandPct);
+      }
+      return next;
+    });
+  };
+
+  const handleApplyCurve = () => {
+    if (curveDirtyItems.length === 0) return;
+    void onWriteBatch(curveDirtyItems);
+  };
+
+  const handleResetCurve = () => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const addr of curveAddrs) {
+        const def = registers.find((r) => r.addr === addr);
+        const raw = deviceValues[addr];
+        if (def && raw !== undefined) {
+          next[addr] = formatDraftFromRaw(def, raw);
+        } else {
+          delete next[addr];
+        }
+      }
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-5">
       {/* Top Toolbar */}
@@ -740,6 +896,20 @@ export default function ParameterPanel({
           </div>
         )}
       </section>
+
+      <StaticCurveChart
+        mode={mode}
+        topology={draftTopology}
+        topologyChangedFromSaved={topologyChangedFromSaved}
+        connected={connected}
+        busy={busy}
+        pendingCurveChangesCount={curveDirtyItems.length}
+        channelA={channelACurve}
+        channelB={channelBCurve}
+        onDragChange={handleCurveDragChange}
+        onApplyCurve={handleApplyCurve}
+        onResetCurve={handleResetCurve}
+      />
 
       {mode === 'dual' ? (
         <>

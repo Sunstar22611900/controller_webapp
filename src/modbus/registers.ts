@@ -658,6 +658,24 @@ export function getPhysicalRangeLabel(def: RegisterDefinition): string | null {
   return `${minStr} ~ ${maxStr}${unitSuffix}`;
 }
 
+export type DualControlTopology = 'mode1' | 'mode2' | 'mode3';
+
+export function getDualControlTopology(
+  inputASel: number | undefined,
+  inputBSel: number | undefined
+): DualControlTopology {
+  if (inputBSel === 0) {
+    return 'mode1';
+  }
+  if (
+    (inputASel === 0 && inputBSel === 1) ||
+    (inputASel === 1 && inputBSel === 3)
+  ) {
+    return 'mode3';
+  }
+  return 'mode2';
+}
+
 export type ChannelSignalSource =
   | { kind: 'unknown' }
   | { kind: 'rs485'; controlAddr: number; label: string }

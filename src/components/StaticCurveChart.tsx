@@ -1,0 +1,789 @@
+import { type PointerEvent, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  type ControllerMode,
+  type DualControlTopology,
+} from '../modbus/registers';
+
+export interface CurvePointParams {
+  minA: number;
+  maxA: number;
+  deadbandPct: number;
+}
+
+export interface ChannelCurveConfig {
+  label: string;
+  strokeHex: string;
+  badgeClassName: string;
+  saved: CurvePointParams | null;
+  draft: CurvePointParams | null;
+}
+
+export interface CurveDragPatch {
+  minRaw?: number;
+  maxRaw?: number;
+  deadbandPct?: number;
+}
+
+interface StaticCurveChartProps {
+  mode: ControllerMode;
+  topology?: DualControlTopology;
+  topologyChangedFromSaved?: boolean;
+  connected: boolean;
+  busy: boolean;
+  pendingCurveChangesCount: number;
+  channelA: ChannelCurveConfig;
+  channelB?: ChannelCurveConfig;
+  onDragChange: (channel: 'A' | 'B', patch: CurveDragPatch) => void;
+  onApplyCurve: () => void;
+  onResetCurve: () => void;
+}
+
+interface DragState {
+  channel: 'A' | 'B';
+  handle: 'min' | 'max';
+}
+
+const SVG_W = 640;
+const SVG_H = 236;
+const PAD_LEFT = 48;
+const PAD_RIGHT = 20;
+const PAD_TOP = 18;
+const PAD_BOTTOM = 28;
+const PLOT_W = SVG_W - PAD_LEFT - PAD_RIGHT;
+const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
+const Y_MAX_A = 3.0;
+const Y_TICKS = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+
+const TOPOLOGY_META: Record<
+  DualControlTopology,
+  { badge: string; badgeClass: string }
+> = {
+  mode1: {
+    badge: 'MODE 1 · 單組輸出',
+    badgeClass: 'bg-slate-800 border-slate-700 text-slate-300',
+  },
+  mode2: {
+    badge: 'MODE 2 · 雙組獨立',
+    badgeClass: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
+  },
+  mode3: {
+    badge: 'MODE 3 · 單訊號雙組連動',
+    badgeClass: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+  },
+};
+
+export function evaluateCurveCurrentA(
+  params: CurvePointParams,
+  inputPct: number,
+  topology: DualControlTopology = 'mode2',
+  channel: 'A' | 'B' = 'A'
+): number {
+  if (topology === 'mode3') {
+    if (channel === 'B') {
+      const edge = 50 - params.deadbandPct;
+      if (params.deadbandPct > 0) {
+        if (inputPct > edge) return 0;
+        const t =
+          edge > 0 ? Math.min(1, Math.max(0, (edge - inputPct) / edge)) : 0;
+        return params.minA + t * (params.maxA - params.minA);
+      }
+      if (inputPct >= 50) return 0;
+      const t = Math.min(1, Math.max(0, (50 - inputPct) / 50));
+      return params.minA + t * (params.maxA - params.minA);
+    }
+
+    const edge = 50 + params.deadbandPct;
+    if (params.deadbandPct > 0) {
+      if (inputPct < edge) return 0;
+      const span = 100 - edge;
+      const t =
+        span > 0 ? Math.min(1, Math.max(0, (inputPct - edge) / span)) : 0;
+      return params.minA + t * (params.maxA - params.minA);
+    }
+    if (inputPct <= 50) return 0;
+    const t = Math.min(1, Math.max(0, (inputPct - 50) / 50));
+    return params.minA + t * (params.maxA - params.minA);
+  }
+
+  if (params.deadbandPct > 0 && inputPct < params.deadbandPct) {
+    return 0;
+  }
+  if (params.deadbandPct >= 100) {
+    return params.minA;
+  }
+  const t = Math.min(
+    1,
+    Math.max(0, (inputPct - params.deadbandPct) / (100 - params.deadbandPct))
+  );
+  return params.minA + t * (params.maxA - params.minA);
+}
+
+function curvesDiffer(
+  a: CurvePointParams | null,
+  b: CurvePointParams | null
+): boolean {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.minA - b.minA) > 1e-4 ||
+    Math.abs(a.maxA - b.maxA) > 1e-4 ||
+    Math.abs(a.deadbandPct - b.deadbandPct) > 1e-4
+  );
+}
+
+export default function StaticCurveChart({
+  mode,
+  topology,
+  topologyChangedFromSaved = false,
+  connected,
+  busy,
+  pendingCurveChangesCount,
+  channelA,
+  channelB,
+  onDragChange,
+  onApplyCurve,
+  onResetCurve,
+}: StaticCurveChartProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [expanded, setExpanded] = useState<boolean>(true);
+  const [showA, setShowA] = useState<boolean>(true);
+  const [showB, setShowB] = useState<boolean>(true);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
+  const [dragging, setDragging] = useState<DragState | null>(null);
+  const [topChannel, setTopChannel] = useState<'A' | 'B'>('A');
+
+  const effectiveTopology: DualControlTopology =
+    mode === 'dual' ? topology ?? 'mode2' : 'mode1';
+
+  const visibleChannels = useMemo(() => {
+    const list: Array<{ key: 'A' | 'B'; config: ChannelCurveConfig }> = [];
+    if (mode === 'single' || showA) {
+      list.push({ key: 'A', config: channelA });
+    }
+    if (mode === 'dual' && effectiveTopology !== 'mode1' && channelB && showB) {
+      list.push({ key: 'B', config: channelB });
+    }
+    // Render most recently interacted channel last so its handles stay on top
+    if (list.length === 2 && topChannel === 'A') {
+      return [list[1], list[0]];
+    }
+    return list;
+  }, [mode, effectiveTopology, showA, showB, channelA, channelB, topChannel]);
+
+  const hasAnyCurveData =
+    Boolean(channelA.draft ?? channelA.saved) ||
+    Boolean(
+      mode === 'dual' &&
+        effectiveTopology !== 'mode1' &&
+        (channelB?.draft ?? channelB?.saved)
+    );
+
+  const hasAnyComparison =
+    !topologyChangedFromSaved &&
+    visibleChannels.some(({ config }) => curvesDiffer(config.saved, config.draft));
+
+  const xGridTicks = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+  const xLabelTicks =
+    effectiveTopology === 'mode3'
+      ? [0, 20, 40, 50, 60, 80, 100]
+      : [0, 20, 40, 60, 80, 100];
+
+  const toX = (pct: number) =>
+    Number((PAD_LEFT + (Math.min(100, Math.max(0, pct)) / 100) * PLOT_W).toFixed(2));
+  const toY = (amps: number) =>
+    Number(
+      (
+        PAD_TOP +
+        PLOT_H -
+        (Math.min(Y_MAX_A, Math.max(0, amps)) / Y_MAX_A) * PLOT_H
+      ).toFixed(2)
+    );
+
+  const buildCurvePath = (
+    params: CurvePointParams,
+    channel: 'A' | 'B'
+  ): string => {
+    if (effectiveTopology === 'mode3') {
+      if (channel === 'B') {
+        const edge = 50 - params.deadbandPct;
+        if (params.deadbandPct > 0) {
+          return `M ${toX(0)} ${toY(params.maxA)} L ${toX(edge)} ${toY(
+            params.minA
+          )} L ${toX(edge)} ${toY(0)} L ${toX(50)} ${toY(0)}`;
+        }
+        return `M ${toX(0)} ${toY(params.maxA)} L ${toX(50)} ${toY(
+          params.minA
+        )} L ${toX(50)} ${toY(0)}`;
+      }
+
+      const edge = 50 + params.deadbandPct;
+      if (params.deadbandPct > 0) {
+        return `M ${toX(50)} ${toY(0)} L ${toX(edge)} ${toY(0)} L ${toX(
+          edge
+        )} ${toY(params.minA)} L ${toX(100)} ${toY(params.maxA)}`;
+      }
+      return `M ${toX(50)} ${toY(0)} L ${toX(50)} ${toY(params.minA)} L ${toX(
+        100
+      )} ${toY(params.maxA)}`;
+    }
+
+    if (params.deadbandPct > 0) {
+      return `M ${toX(0)} ${toY(0)} L ${toX(params.deadbandPct)} ${toY(
+        0
+      )} L ${toX(params.deadbandPct)} ${toY(params.minA)} L ${toX(100)} ${toY(
+        params.maxA
+      )}`;
+    }
+    return `M ${toX(0)} ${toY(params.minA)} L ${toX(100)} ${toY(params.maxA)}`;
+  };
+
+  const getHandles = (
+    params: CurvePointParams,
+    channel: 'A' | 'B'
+  ): Array<{ handle: 'min' | 'max'; pct: number; amps: number }> => {
+    if (effectiveTopology === 'mode3') {
+      if (channel === 'B') {
+        return [
+          { handle: 'max', pct: 0, amps: params.maxA },
+          { handle: 'min', pct: 50 - params.deadbandPct, amps: params.minA },
+        ];
+      }
+      return [
+        { handle: 'min', pct: 50 + params.deadbandPct, amps: params.minA },
+        { handle: 'max', pct: 100, amps: params.maxA },
+      ];
+    }
+    return [
+      { handle: 'min', pct: params.deadbandPct, amps: params.minA },
+      { handle: 'max', pct: 100, amps: params.maxA },
+    ];
+  };
+
+  const clientToPlot = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+    const pct = ((pt.x - PAD_LEFT) / PLOT_W) * 100;
+    const amps = ((PAD_TOP + PLOT_H - pt.y) / PLOT_H) * Y_MAX_A;
+    return { pct, amps };
+  };
+
+  const handleStartDrag = (
+    e: PointerEvent<SVGGElement>,
+    channel: 'A' | 'B',
+    handle: 'min' | 'max'
+  ) => {
+    if (busy) return;
+    e.stopPropagation();
+    const svg = svgRef.current;
+    if (svg) {
+      svg.setPointerCapture(e.pointerId);
+    }
+    setTopChannel(channel);
+    setHoverPct(null);
+    setDragging({ channel, handle });
+  };
+
+  const handleSvgPointerMove = (e: PointerEvent<SVGSVGElement>) => {
+    const coords = clientToPlot(e.clientX, e.clientY);
+    if (!coords) return;
+
+    if (!dragging) {
+      const pct = Math.round(Math.min(100, Math.max(0, coords.pct)));
+      setHoverPct(pct);
+      return;
+    }
+
+    const config = dragging.channel === 'A' ? channelA : channelB;
+    const active = config?.draft ?? config?.saved;
+    if (!active) return;
+
+    const currentMinRaw = Math.round(active.minA * 100);
+    const currentMaxRaw = Math.round(active.maxA * 100);
+
+    if (dragging.handle === 'min') {
+      const nextMinRaw = Math.max(
+        0,
+        Math.min(100, currentMaxRaw - 10, Math.round(coords.amps * 100))
+      );
+      let nextDeadband: number;
+      if (effectiveTopology === 'mode3') {
+        nextDeadband =
+          dragging.channel === 'B'
+            ? Math.max(0, Math.min(5, Math.round(50 - coords.pct)))
+            : Math.max(0, Math.min(5, Math.round(coords.pct - 50)));
+      } else {
+        nextDeadband = Math.max(0, Math.min(5, Math.round(coords.pct)));
+      }
+      onDragChange(dragging.channel, {
+        minRaw: nextMinRaw,
+        deadbandPct: nextDeadband,
+      });
+    } else {
+      const nextMaxRaw = Math.max(
+        20,
+        currentMinRaw + 10,
+        Math.min(300, Math.round(coords.amps * 100))
+      );
+      onDragChange(dragging.channel, { maxRaw: nextMaxRaw });
+    }
+  };
+
+  const handleSvgPointerEnd = (e: PointerEvent<SVGSVGElement>) => {
+    if (!dragging) return;
+    const svg = svgRef.current;
+    if (svg && svg.hasPointerCapture(e.pointerId)) {
+      svg.releasePointerCapture(e.pointerId);
+    }
+    setDragging(null);
+  };
+
+  const draggingReadout = useMemo(() => {
+    if (!dragging) return null;
+    const config = dragging.channel === 'A' ? channelA : channelB;
+    const active = config?.draft ?? config?.saved;
+    if (!config || !active) return null;
+    if (dragging.handle === 'min') {
+      return {
+        color: config.strokeHex,
+        text: `${config.label} 起跳點：死區 ${active.deadbandPct}% · ${active.minA.toFixed(2)} A`,
+      };
+    }
+    return {
+      color: config.strokeHex,
+      text: `${config.label} 滿載點：${active.maxA.toFixed(2)} A`,
+    };
+  }, [dragging, channelA, channelB]);
+
+  const topologyMeta = TOPOLOGY_META[effectiveTopology];
+
+  return (
+    <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <TrendingUp className="w-4 h-4 text-sky-400" />
+          <h3 className="text-sm font-semibold text-white">
+            靜態特性曲線（輸入信號 vs. 輸出電流）
+          </h3>
+          {mode === 'dual' && hasAnyCurveData && (
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${topologyMeta.badgeClass}`}
+            >
+              {topologyMeta.badge}
+            </span>
+          )}
+          {topologyChangedFromSaved && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+              模式預覽尚未寫入
+            </span>
+          )}
+          {hasAnyComparison && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+              虛線：目前裝置 ｜ 實線：編輯草稿
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {draggingReadout ? (
+            <div
+              style={{ color: draggingReadout.color }}
+              className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono font-semibold"
+            >
+              {draggingReadout.text}
+            </div>
+          ) : (
+            hoverPct !== null &&
+            hasAnyCurveData && (
+              <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono">
+                <span className="text-slate-400">輸入 {hoverPct}%</span>
+                {visibleChannels.map(({ key, config }) => {
+                  const active = config.draft ?? config.saved;
+                  if (!active) return null;
+                  const val = evaluateCurveCurrentA(
+                    active,
+                    hoverPct,
+                    effectiveTopology,
+                    key
+                  );
+                  return (
+                    <span key={key} style={{ color: config.strokeHex }}>
+                      {mode === 'dual' ? `${key}: ` : ''}
+                      {val.toFixed(2)} A
+                    </span>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {hasAnyCurveData && (
+            <>
+              <button
+                type="button"
+                disabled={!connected || busy || pendingCurveChangesCount === 0}
+                onClick={onApplyCurve}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Check className="w-3.5 h-3.5" />
+                套用曲線設定
+                {pendingCurveChangesCount > 0 ? ` (${pendingCurveChangesCount})` : ''}
+              </button>
+
+              {pendingCurveChangesCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onResetCurve}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs transition cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  還原
+                </button>
+              )}
+            </>
+          )}
+
+          {mode === 'dual' && channelB && effectiveTopology !== 'mode1' && (
+            <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowA((v) => !v)}
+                className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                  showA
+                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                    : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                A 組
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowB((v) => !v)}
+                className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                  showB
+                    ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+                    : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                B 組
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" />
+                收合
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" />
+                展開
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <>
+          {!hasAnyCurveData ? (
+            <div className="h-40 flex items-center justify-center rounded-lg border border-dashed border-slate-800 bg-slate-950/50 text-xs text-slate-500">
+              請先點擊「讀取全部參數」或匯入設定檔以顯示並拖曳特性曲線
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="rounded-lg bg-slate-950/80 border border-slate-800/90 p-2">
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+                  onPointerMove={handleSvgPointerMove}
+                  onPointerUp={handleSvgPointerEnd}
+                  onPointerCancel={handleSvgPointerEnd}
+                  onPointerLeave={() => {
+                    if (!dragging) setHoverPct(null);
+                  }}
+                  className={`w-full h-56 sm:h-60 block select-none touch-none ${
+                    dragging ? 'cursor-grabbing' : 'cursor-crosshair'
+                  }`}
+                >
+                  {/* Horizontal gridlines & Y labels */}
+                  {Y_TICKS.map((tick) => {
+                    const y = toY(tick);
+                    return (
+                      <g key={`y-${tick}`}>
+                        <line
+                          x1={PAD_LEFT}
+                          y1={y}
+                          x2={SVG_W - PAD_RIGHT}
+                          y2={y}
+                          stroke={
+                            tick === 0
+                              ? 'rgba(148, 163, 184, 0.3)'
+                              : 'rgba(148, 163, 184, 0.12)'
+                          }
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={PAD_LEFT - 8}
+                          y={y + 3}
+                          textAnchor="end"
+                          fill="#94a3b8"
+                          fontSize="10"
+                          fontFamily="ui-monospace, monospace"
+                        >
+                          {tick.toFixed(1)}A
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Vertical gridlines */}
+                  {xGridTicks.map((pct) => {
+                    const x = toX(pct);
+                    const isMode3Center =
+                      effectiveTopology === 'mode3' && pct === 50;
+                    return (
+                      <line
+                        key={`x-grid-${pct}`}
+                        x1={x}
+                        y1={PAD_TOP}
+                        x2={x}
+                        y2={PAD_TOP + PLOT_H}
+                        stroke={
+                          isMode3Center
+                            ? 'rgba(226, 232, 240, 0.32)'
+                            : pct === 0
+                            ? 'rgba(148, 163, 184, 0.3)'
+                            : pct % 20 === 0
+                            ? 'rgba(148, 163, 184, 0.12)'
+                            : 'rgba(148, 163, 184, 0.05)'
+                        }
+                        strokeDasharray={isMode3Center ? '4 3' : undefined}
+                        strokeWidth={1}
+                      />
+                    );
+                  })}
+
+                  {/* X labels */}
+                  {xLabelTicks.map((pct) => {
+                    const isMode3Center =
+                      effectiveTopology === 'mode3' && pct === 50;
+                    return (
+                      <text
+                        key={`x-label-${pct}`}
+                        x={toX(pct)}
+                        y={SVG_H - 8}
+                        textAnchor="middle"
+                        fill={isMode3Center ? '#e2e8f0' : '#94a3b8'}
+                        fontWeight={isMode3Center ? '600' : '400'}
+                        fontSize="10"
+                        fontFamily="ui-monospace, monospace"
+                      >
+                        {pct}%
+                      </text>
+                    );
+                  })}
+
+                  {effectiveTopology === 'mode3' && (
+                    <text
+                      x={toX(50)}
+                      y={PAD_TOP + 10}
+                      textAnchor="middle"
+                      fill="#94a3b8"
+                      fontSize="10"
+                    >
+                      50% 中立點
+                    </text>
+                  )}
+
+                  {/* Curves & draggable handles per visible channel */}
+                  {visibleChannels.map(({ key, config }) => {
+                    const hasDiff =
+                      !topologyChangedFromSaved &&
+                      curvesDiffer(config.saved, config.draft);
+                    const active = config.draft ?? config.saved;
+
+                    return (
+                      <g key={key}>
+                        {hasDiff && config.saved && (
+                          <path
+                            d={buildCurvePath(config.saved, key)}
+                            fill="none"
+                            stroke={config.strokeHex}
+                            strokeWidth={1.75}
+                            strokeDasharray="5 4"
+                            opacity={0.4}
+                          />
+                        )}
+
+                        {active && (
+                          <>
+                            <path
+                              d={buildCurvePath(active, key)}
+                              fill="none"
+                              stroke={config.strokeHex}
+                              strokeWidth={2.5}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+
+                            {getHandles(active, key).map((pt) => {
+                              const isActiveDrag =
+                                dragging?.channel === key &&
+                                dragging.handle === pt.handle;
+                              const cx = toX(pt.pct);
+                              const cy = toY(pt.amps);
+                              return (
+                                <g
+                                  key={`handle-${key}-${pt.handle}`}
+                                  onPointerDown={(e) =>
+                                    handleStartDrag(e, key, pt.handle)
+                                  }
+                                  className={
+                                    busy
+                                      ? 'cursor-not-allowed'
+                                      : isActiveDrag
+                                      ? 'cursor-grabbing'
+                                      : pt.handle === 'max'
+                                      ? 'cursor-ns-resize'
+                                      : 'cursor-move'
+                                  }
+                                >
+                                  {/* Generous invisible hit target */}
+                                  <circle cx={cx} cy={cy} r={13} fill="transparent" />
+                                  {isActiveDrag && (
+                                    <circle
+                                      cx={cx}
+                                      cy={cy}
+                                      r={10}
+                                      fill={config.strokeHex}
+                                      fillOpacity={0.22}
+                                    />
+                                  )}
+                                  <circle
+                                    cx={cx}
+                                    cy={cy}
+                                    r={isActiveDrag ? 6.5 : 5}
+                                    fill={
+                                      pt.handle === 'max'
+                                        ? config.strokeHex
+                                        : '#020617'
+                                    }
+                                    stroke={
+                                      isActiveDrag ? '#ffffff' : config.strokeHex
+                                    }
+                                    strokeWidth={2}
+                                  />
+                                </g>
+                              );
+                            })}
+                          </>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* Hover guide line (hidden while dragging) */}
+                  {!dragging && hoverPct !== null && (
+                    <g pointerEvents="none">
+                      <line
+                        x1={toX(hoverPct)}
+                        y1={PAD_TOP}
+                        x2={toX(hoverPct)}
+                        y2={PAD_TOP + PLOT_H}
+                        stroke="rgba(226, 232, 240, 0.4)"
+                        strokeWidth={1}
+                        strokeDasharray="3 3"
+                      />
+                      {visibleChannels.map(({ key, config }) => {
+                        const active = config.draft ?? config.saved;
+                        if (!active) return null;
+                        const yVal = evaluateCurveCurrentA(
+                          active,
+                          hoverPct,
+                          effectiveTopology,
+                          key
+                        );
+                        return (
+                          <circle
+                            key={`hover-${key}`}
+                            cx={toX(hoverPct)}
+                            cy={toY(yVal)}
+                            r={3}
+                            fill="#ffffff"
+                            stroke={config.strokeHex}
+                            strokeWidth={1.5}
+                          />
+                        );
+                      })}
+                    </g>
+                  )}
+                </svg>
+              </div>
+
+              {/* Per-channel summary tags */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {visibleChannels.map(({ key, config }) => {
+                  const active = config.draft ?? config.saved;
+                  const isEdited =
+                    !topologyChangedFromSaved &&
+                    curvesDiffer(config.saved, config.draft);
+                  if (!active) return null;
+                  const rangeLabel =
+                    effectiveTopology === 'mode3'
+                      ? key === 'B'
+                        ? ` (0 ~ ${50 - active.deadbandPct}%)`
+                        : ` (${50 + active.deadbandPct} ~ 100%)`
+                      : '';
+                  return (
+                    <div
+                      key={`tag-${key}`}
+                      className={`inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-lg border ${config.badgeClassName}`}
+                    >
+                      <span className="font-semibold">
+                        {config.label}
+                        {rangeLabel}
+                      </span>
+                      <span className="font-mono">
+                        死區 {active.deadbandPct}% · 最小 {active.minA.toFixed(2)} A · 最大{' '}
+                        {active.maxA.toFixed(2)} A
+                      </span>
+                      {isEdited && (
+                        <span className="text-[11px] text-amber-300">(未套用)</span>
+                      )}
+                    </div>
+                  );
+                })}
+                {mode === 'dual' && effectiveTopology === 'mode1' && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/70 text-slate-400">
+                    B 組：目前設為無輸出 (MODE 1)
+                  </span>
+                )}
+                <span className="ml-auto text-[11px] text-slate-400">
+                  拖動圓點可調整死區與最小／最大電流，完成後點擊「套用曲線設定」
+                </span>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

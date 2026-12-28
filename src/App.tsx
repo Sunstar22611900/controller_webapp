@@ -130,6 +130,39 @@ function confirmFactoryReset(mode: ControllerMode): boolean {
   return window.confirm(warningMsg);
 }
 
+function orderBatchItemsSafely(
+  mode: ControllerMode,
+  items: ParameterBatchItem[],
+  currentDeviceValues: Record<number, number>
+): ParameterBatchItem[] {
+  const ordered = [...items];
+  const pairs =
+    mode === 'dual'
+      ? [
+          { minAddr: 0x0011, maxAddr: 0x0010 },
+          { minAddr: 0x001b, maxAddr: 0x001a },
+        ]
+      : [{ minAddr: 0x0009, maxAddr: 0x0008 }];
+
+  for (const pair of pairs) {
+    const minIdx = ordered.findIndex((item) => item.def.addr === pair.minAddr);
+    const maxIdx = ordered.findIndex((item) => item.def.addr === pair.maxAddr);
+    if (minIdx === -1 || maxIdx === -1) continue;
+
+    const oldMin = currentDeviceValues[pair.minAddr];
+    const newMax = ordered[maxIdx].rawValue;
+    const needMinFirst = oldMin !== undefined && newMax < oldMin + 10;
+
+    if ((needMinFirst && minIdx > maxIdx) || (!needMinFirst && maxIdx > minIdx)) {
+      const tmp = ordered[minIdx];
+      ordered[minIdx] = ordered[maxIdx];
+      ordered[maxIdx] = tmp;
+    }
+  }
+
+  return ordered;
+}
+
 export default function App() {
   const serialSupported = isWebSerialSupported();
   const [initialPrefs] = useState<SavedPreferences>(() => loadSavedPreferences());
@@ -566,10 +599,13 @@ export default function App() {
     setParamFeedback(null);
     setIsWritingBatch(true);
 
+    const orderedItems = orderBatchItemsSafely(mode, items, deviceValues);
     let writtenCount = 0;
     let hasPowerCycleSetting = false;
+    let currentItem: ParameterBatchItem | null = null;
     try {
-      for (const item of items) {
+      for (const item of orderedItems) {
+        currentItem = item;
         await client.writeSingleRegister(slaveId, item.def.addr, item.rawValue, 1500);
         setDeviceValues((prev) => ({ ...prev, [item.def.addr]: item.rawValue }));
         writtenCount += 1;
@@ -581,8 +617,14 @@ export default function App() {
       setParamFeedback(`批次寫入完成，共更新 ${writtenCount} 項參數${powerNotice}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const failTarget = currentItem
+        ? `，失敗於 ${currentItem.def.name} ${currentItem.def.addr
+            .toString(16)
+            .toUpperCase()
+            .padStart(4, '0')}H = ${currentItem.rawValue}`
+        : '';
       setErrorBanner(
-        `批次寫入中斷（已成功 ${writtenCount}/${items.length} 項）：${msg}`
+        `批次寫入中斷（已成功 ${writtenCount}/${orderedItems.length} 項${failTarget}）：${msg}`
       );
     } finally {
       setIsWritingBatch(false);
