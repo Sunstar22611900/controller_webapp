@@ -1355,11 +1355,11 @@ export default function App() {
               <label className="block text-xs text-slate-400 mb-1">
                 {t('conn.modelAndWizardLabel')}
               </label>
-              <div className="inline-flex items-center h-8 rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+              <div className="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => handleModeChange('dual')}
-                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center h-8 px-3 rounded-md font-medium transition cursor-pointer ${
                     mode === 'dual'
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1370,7 +1370,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleModeChange('single')}
-                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center h-8 px-3 rounded-md font-medium transition cursor-pointer ${
                     mode === 'single'
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
