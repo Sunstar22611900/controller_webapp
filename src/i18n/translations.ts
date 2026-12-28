@@ -23,7 +23,7 @@ export const zhTW = {
 
   // Connection Bar
   'conn.sectionTitle': '連線與機型設定',
-  'conn.modelAndWizardLabel': '控制器機型與精靈',
+  'conn.modelAndWizardLabel': '控制器機型',
   'conn.baudRate': '鮑率 (Baud Rate)',
   'conn.slaveId': '設備位址 (Slave ID)',
   'conn.pollInterval': '輪詢週期',
@@ -391,7 +391,7 @@ export const zhCN: TranslationDictionary = {
 
   // Connection Bar
   'conn.sectionTitle': '连接与机型设置',
-  'conn.modelAndWizardLabel': '控制器机型与向导',
+  'conn.modelAndWizardLabel': '控制器机型',
   'conn.baudRate': '波特率 (Baud Rate)',
   'conn.slaveId': '设备地址 (Slave ID)',
   'conn.pollInterval': '轮询周期',
@@ -756,7 +756,7 @@ export const en: TranslationDictionary = {
 
   // Connection Bar
   'conn.sectionTitle': 'Connection & Controller Setup',
-  'conn.modelAndWizardLabel': 'Controller Model & Wizard',
+  'conn.modelAndWizardLabel': 'Controller Model',
   'conn.baudRate': 'Baud Rate',
   'conn.slaveId': 'Device Address (Slave ID)',
   'conn.pollInterval': 'Poll Interval',

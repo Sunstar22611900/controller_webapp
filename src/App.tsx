@@ -1204,7 +1204,7 @@ export default function App() {
             <div
               role="group"
               aria-label={t('app.languageAria')}
-              className="inline-flex items-center rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs"
+              className="inline-flex items-center h-8 rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs"
             >
               <Globe className="w-3.5 h-3.5 text-slate-400 mx-1.5 shrink-0" />
               {LOCALE_OPTIONS.map((opt) => (
@@ -1213,7 +1213,7 @@ export default function App() {
                   type="button"
                   onClick={() => setLocale(opt.locale)}
                   title={opt.label}
-                  className={`px-2 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center h-full px-2 rounded-md text-xs font-medium transition cursor-pointer ${
                     locale === opt.locale
                       ? 'bg-slate-700 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1224,12 +1224,21 @@ export default function App() {
               ))}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setWizardOpen(true)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              {t('app.wizardBtn')}
+            </button>
+
             {pwaStatus.canInstall && !pwaStatus.isStandalone && (
               <button
                 type="button"
                 onClick={() => void pwaStatus.promptInstall()}
                 title={t('app.installOfflineTitle')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-medium transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-medium transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 {t('app.installOffline')}
@@ -1248,7 +1257,7 @@ export default function App() {
                   }
                   pwaStatus.applyUpdate();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-medium transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-medium transition cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t('app.updateAvailable')}
@@ -1258,7 +1267,7 @@ export default function App() {
             {!pwaStatus.isOnline ? (
               <span
                 title={t('app.offlineModeTitle')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30"
               >
                 <WifiOff className="w-3.5 h-3.5" />
                 {t('app.offlineMode')}
@@ -1266,7 +1275,7 @@ export default function App() {
             ) : pwaStatus.offlineReady ? (
               <span
                 title={t('app.offlineReadyTitle')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800/90 text-emerald-300 border border-slate-700"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium bg-slate-800/90 text-emerald-300 border border-slate-700"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                 {t('app.offlineReady')}
@@ -1275,12 +1284,12 @@ export default function App() {
 
             {/* Web Serial support badge */}
             {serialSupported ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {t('app.webSerialOk')}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
+              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
                 <AlertTriangle className="w-3.5 h-3.5" />
                 {t('app.webSerialUnsupported')}
               </span>
@@ -1317,7 +1326,7 @@ export default function App() {
                   value={baudRate}
                   disabled={connected}
                   onChange={(e) => setBaudRate(Number(e.target.value))}
-                  className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
+                  className="h-9 bg-slate-950 border border-slate-700 rounded-lg px-3 text-sm text-slate-100 disabled:opacity-50"
                 >
                   {BAUD_RATES.map((rate) => (
                     <option key={rate} value={rate}>
@@ -1337,7 +1346,7 @@ export default function App() {
                   max={247}
                   value={slaveId}
                   onChange={(e) => setSlaveId(Math.max(1, Math.min(247, Number(e.target.value) || 1)))}
-                  className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                  className="w-24 h-9 bg-slate-950 border border-slate-700 rounded-lg px-3 text-sm text-slate-100"
                 />
               </div>
 
@@ -1348,7 +1357,7 @@ export default function App() {
                 <select
                   value={pollIntervalMs}
                   onChange={(e) => setPollIntervalMs(Number(e.target.value))}
-                  className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                  className="h-9 bg-slate-950 border border-slate-700 rounded-lg px-3 text-sm text-slate-100"
                 >
                   <option value={250}>250 ms</option>
                   <option value={500}>500 ms</option>
@@ -1363,7 +1372,7 @@ export default function App() {
                     type="button"
                     disabled={!serialSupported}
                     onClick={() => void handleConnect()}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                    className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
                   >
                     <Plug className="w-4 h-4" />
                     {t('conn.connectBtn')}
@@ -1372,7 +1381,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void handleDisconnect()}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition cursor-pointer"
+                    className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium transition cursor-pointer"
                   >
                     <PlugZap className="w-4 h-4" />
                     {t('conn.disconnectBtn')}
@@ -1386,39 +1395,28 @@ export default function App() {
               <label className="block text-xs text-slate-400 mb-1">
                 {t('conn.modelAndWizardLabel')}
               </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => handleModeChange('dual')}
-                    className={`px-3 py-1.5 rounded-md font-medium transition cursor-pointer ${
-                      mode === 'dual'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {t('app.modeDual')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleModeChange('single')}
-                    className={`px-3 py-1.5 rounded-md font-medium transition cursor-pointer ${
-                      mode === 'single'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {t('app.modeSingle')}
-                  </button>
-                </div>
-
+              <div className="inline-flex items-center h-9 rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => setWizardOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
+                  onClick={() => handleModeChange('dual')}
+                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
+                    mode === 'dual'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  {t('app.wizardBtn')}
+                  {t('app.modeDual')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('single')}
+                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
+                    mode === 'single'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {t('app.modeSingle')}
                 </button>
               </div>
             </div>
@@ -1443,7 +1441,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 h-8 px-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs font-medium text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={enableCurrentRangeSlider}
@@ -1453,7 +1451,7 @@ export default function App() {
                 <span>{t('monitor.enableCurrentSlider')}</span>
               </label>
 
-              <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 h-8 px-3 rounded-lg bg-slate-950/80 border border-slate-800 text-xs font-medium text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={liveSliderWrite}
@@ -1467,7 +1465,7 @@ export default function App() {
                 type="button"
                 disabled={!connected}
                 onClick={togglePolling}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer disabled:opacity-40 ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
                   polling
                     ? 'bg-amber-600 hover:bg-amber-500 text-white'
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -1481,7 +1479,7 @@ export default function App() {
                 type="button"
                 disabled={!connected}
                 onClick={() => void pollOnce()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t('monitor.singleRead')}
@@ -1491,7 +1489,7 @@ export default function App() {
                 type="button"
                 disabled={!connected}
                 onClick={() => void handleManualRead(0x0000, mode === 'dual' ? 40 : 14)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition cursor-pointer"
               >
                 {t('monitor.readAllRegs', {
                   count: mode === 'dual' ? 40 : 14,
@@ -1738,7 +1736,7 @@ export default function App() {
                       {t('debug.startAddrHex')}
                     </label>
                     <div className="flex items-center">
-                      <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                      <span className="inline-flex items-center h-9 px-2.5 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
                         0x
                       </span>
                       <input
@@ -1749,7 +1747,7 @@ export default function App() {
                             e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4)
                           )
                         }
-                        className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                        className="w-20 h-9 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 text-sm font-mono text-slate-100 uppercase"
                       />
                     </div>
                   </div>
@@ -1764,7 +1762,7 @@ export default function App() {
                       max={125}
                       value={readQuantity}
                       onChange={(e) => setReadQuantity(Number(e.target.value) || 1)}
-                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                      className="w-20 h-9 bg-slate-950 border border-slate-700 rounded-lg px-2.5 text-sm font-mono text-slate-100"
                     />
                   </div>
 
@@ -1772,7 +1770,7 @@ export default function App() {
                     type="button"
                     disabled={!connected}
                     onClick={() => void handleManualRead()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
                   >
                     <RefreshCw className="w-4 h-4" />
                     {t('debug.readBtn')}
@@ -1870,7 +1868,7 @@ export default function App() {
                       );
                       setWriteValue(String(preset.sampleValue));
                     }}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200"
+                    className="w-full h-9 bg-slate-950 border border-slate-700 rounded-lg px-3 text-xs text-slate-200"
                   >
                     <option value="">{t('debug.quickPresetPlaceholder')}</option>
                     {presets.map((p, idx) => (
@@ -1887,7 +1885,7 @@ export default function App() {
                       {t('debug.targetAddrHex')}
                     </label>
                     <div className="flex items-center">
-                      <span className="px-2 py-2 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
+                      <span className="inline-flex items-center h-9 px-2.5 bg-slate-800 border border-r-0 border-slate-700 rounded-l-lg text-xs text-slate-400 font-mono">
                         0x
                       </span>
                       <input
@@ -1899,7 +1897,7 @@ export default function App() {
                             e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4)
                           );
                         }}
-                        className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
+                        className="w-20 h-9 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 text-sm font-mono text-slate-100 uppercase"
                       />
                     </div>
                   </div>
@@ -1914,7 +1912,7 @@ export default function App() {
                       max={65535}
                       value={writeValue}
                       onChange={(e) => setWriteValue(e.target.value)}
-                      className="w-32 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-sm font-mono text-slate-100"
+                      className="w-32 h-9 bg-slate-950 border border-slate-700 rounded-lg px-2.5 text-sm font-mono text-slate-100"
                     />
                   </div>
 
@@ -1922,7 +1920,7 @@ export default function App() {
                     type="button"
                     disabled={!connected}
                     onClick={() => void handleManualWrite()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
                     {t('debug.writeBtn')}
@@ -2069,6 +2067,23 @@ export default function App() {
             </div>
           )}
         </section>
+
+        {/* Footer */}
+        <footer className="pt-3 pb-4 border-t border-slate-800/70 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-slate-500">
+          <span>Powered by</span>
+          <span className="font-semibold tracking-wide text-slate-300">
+            SUNSTAR HYDRAULICS
+          </span>
+          <span className="text-slate-700" aria-hidden="true">·</span>
+          <a
+            href="https://www.sunstaryuya.com.tw"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sky-400/90 hover:text-sky-300 underline-offset-4 hover:underline transition"
+          >
+            https://www.sunstaryuya.com.tw
+          </a>
+        </footer>
       </div>
 
       {/* Sticky Top Dock: 3 uniform slim rows (Title Bar + Connection Bar + Monitor Bar) */}
@@ -2098,7 +2113,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer shrink-0"
           >
             <ArrowUp className="w-3 h-3" />
             {t('sticky.scrollTop')}
@@ -2117,7 +2132,7 @@ export default function App() {
                 disabled={connected}
                 aria-label={t('conn.baudRate')}
                 onChange={(e) => setBaudRate(Number(e.target.value))}
-                className="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-100 disabled:opacity-50"
+                className="h-7 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs font-medium text-slate-100 disabled:opacity-50"
               >
                 {BAUD_RATES.map((rate) => (
                   <option key={rate} value={rate}>
@@ -2140,7 +2155,7 @@ export default function App() {
                     Math.max(1, Math.min(247, Number(e.target.value) || 1))
                   )
                 }
-                className="w-16 bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs font-mono text-slate-100"
+                className="w-16 h-7 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs font-mono font-medium text-slate-100"
               />
             </div>
 
@@ -2149,7 +2164,7 @@ export default function App() {
                 type="button"
                 disabled={!serialSupported}
                 onClick={() => void handleConnect()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
               >
                 <Plug className="w-3 h-3" />
                 {t('conn.connectBtn')}
@@ -2158,7 +2173,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleDisconnect()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition cursor-pointer"
               >
                 <PlugZap className="w-3 h-3" />
                 {t('conn.disconnectBtn')}
@@ -2263,7 +2278,7 @@ export default function App() {
               type="button"
               disabled={!connected}
               onClick={togglePolling}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
                 polling
                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -2288,7 +2303,7 @@ export default function App() {
                   pendingSummary.hasError
                 }
                 onClick={() => writePendingRef.current?.()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <RefreshCw
                   className={`w-3 h-3 ${

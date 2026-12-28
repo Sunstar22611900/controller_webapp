@@ -468,7 +468,7 @@ export default function StaticCurveChart({
                 type="button"
                 disabled={!connected || busy || pendingCurveChangesCount === 0}
                 onClick={onApplyCurve}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <Check className="w-3.5 h-3.5" />
                 {t('curve.applyBtn')}
@@ -480,7 +480,7 @@ export default function StaticCurveChart({
                   type="button"
                   disabled={busy}
                   onClick={onResetCurve}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs transition cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
                 >
                   <RotateCcw className="w-3 h-3" />
                   {t('curve.resetBtn')}
@@ -490,14 +490,14 @@ export default function StaticCurveChart({
           )}
 
           {mode === 'dual' && channelB && effectiveTopology !== 'mode1' && (
-            <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+            <div className="inline-flex items-center h-8 rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setShowA((v) => !v)}
-                className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                className={`inline-flex items-center h-full px-2.5 rounded-md font-medium transition cursor-pointer ${
                   showA
                     ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                    : 'text-slate-500 hover:text-slate-300'
+                    : 'border border-transparent text-slate-500 hover:text-slate-300'
                 }`}
               >
                 {t('curve.groupA')}
@@ -505,10 +505,10 @@ export default function StaticCurveChart({
               <button
                 type="button"
                 onClick={() => setShowB((v) => !v)}
-                className={`px-2.5 py-1 rounded-md font-medium transition cursor-pointer ${
+                className={`inline-flex items-center h-full px-2.5 rounded-md font-medium transition cursor-pointer ${
                   showB
                     ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                    : 'text-slate-500 hover:text-slate-300'
+                    : 'border border-transparent text-slate-500 hover:text-slate-300'
                 }`}
               >
                 {t('curve.groupB')}
@@ -521,7 +521,7 @@ export default function StaticCurveChart({
               type="button"
               onClick={handleToggleExpanded}
               aria-expanded={expanded}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
             >
               {expanded ? (
                 <>

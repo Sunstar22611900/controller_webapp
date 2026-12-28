@@ -939,7 +939,7 @@ export default function ParameterPanel({
               disabled={!connected || busy || hasAnyError}
               title={hasAnyError ? t('params.syncFixErrorTitle') : undefined}
               onClick={() => void onSyncParams(dirtyItems)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-sm font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-white text-xs sm:text-sm font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 dirtyItems.length > 0
                   ? 'bg-emerald-600 hover:bg-emerald-500'
                   : 'bg-sky-600 hover:bg-sky-500'
@@ -968,7 +968,7 @@ export default function ParameterPanel({
                   : t('params.exportJsonTitleEmpty')
               }
               onClick={handleExportProfile}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs sm:text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
               <FileDown className="w-4 h-4" />
               {t('params.exportJsonBtn')}
@@ -978,7 +978,7 @@ export default function ParameterPanel({
               type="button"
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs sm:text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
               <FileUp className="w-4 h-4" />
               {t('params.importJsonBtn')}
@@ -1014,7 +1014,7 @@ export default function ParameterPanel({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveSection(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
                   isActive
                     ? 'bg-sky-600 text-white shadow-sm'
                     : 'bg-slate-950/70 text-slate-300 hover:text-white hover:bg-slate-800/80 border border-slate-800'
@@ -1043,7 +1043,7 @@ export default function ParameterPanel({
             type="button"
             disabled={busy || (dirtyItems.length === 0 && !hasAnyError)}
             onClick={handleDiscardChanges}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs sm:text-sm transition cursor-pointer disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs sm:text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             {t('params.discardBtn')}
@@ -1056,7 +1056,7 @@ export default function ParameterPanel({
             aria-label={t('nav.debug')}
             title={t('nav.debug')}
             onClick={() => setActiveSection('debug')}
-            className={`ml-auto inline-flex items-center justify-center p-2.5 rounded-lg transition cursor-pointer ${
+            className={`ml-auto inline-flex items-center justify-center h-9 w-9 rounded-lg transition cursor-pointer ${
               activeSection === 'debug'
                 ? 'bg-sky-600 text-white shadow-sm'
                 : 'bg-slate-950/70 text-slate-300 hover:text-white hover:bg-slate-800/80 border border-slate-800'
