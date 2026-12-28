@@ -16,6 +16,8 @@ export interface SerialConnectOptions {
   parity?: ParityType;
 }
 
+const MAX_RX_BUFFER_BYTES = 4096;
+
 const MODBUS_EXCEPTION_MESSAGES: Record<number, string> = {
   0x01: '非法功能碼 (Illegal Function)',
   0x02: '非法資料位址 (Illegal Data Address)',
@@ -45,10 +47,17 @@ export function isWebSerialSupported(): boolean {
 
 /**
  * Web Serial API Modbus RTU Master (supports FC 0x03 & FC 0x06).
- * Uses an internal FIFO queue to guarantee half-duplex RS-485 requests never overlap.
+ * Uses an internal FIFO queue to guarantee half-duplex RS-485 requests never overlap,
+ * and a persistent background reader so OS/USB-Serial buffers are drained continuously.
  */
 export class WebSerialModbusClient {
   private port: SerialPort | null = null;
+  private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  private readLoopPromise: Promise<void> | null = null;
+  private isDisconnecting = false;
+  private rxBuffer: number[] = [];
+  private rxNotify: (() => void) | null = null;
+  private rxError: Error | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private logSeq = 0;
   private onLog?: (entry: ModbusLogEntry) => void;
@@ -58,7 +67,12 @@ export class WebSerialModbusClient {
   }
 
   public get connected(): boolean {
-    return this.port !== null && this.port.readable !== null && this.port.writable !== null;
+    return (
+      this.port !== null &&
+      !this.isDisconnecting &&
+      this.port.readable !== null &&
+      this.port.writable !== null
+    );
   }
 
   public getPortLabel(): string {
@@ -92,7 +106,7 @@ export class WebSerialModbusClient {
       throw new Error('目前瀏覽器不支援 Web Serial API，請使用桌面版 Chrome 或 Edge。');
     }
 
-    if (this.port) {
+    if (this.port || this.readLoopPromise) {
       await this.disconnect();
     }
 
@@ -104,7 +118,27 @@ export class WebSerialModbusClient {
       parity: options.parity ?? 'none',
     });
 
+    this.isDisconnecting = false;
+    this.rxBuffer = [];
+    this.rxError = null;
+    this.rxNotify = null;
     this.port = port;
+    this.readLoopPromise = this.runReadLoop(port);
+
+    // Drain any stale OS/USB-Serial RX bytes left over before opening the port
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+    if (this.isDisconnecting || this.port !== port) {
+      return;
+    }
+
+    if (this.rxBuffer.length > 0) {
+      this.emitLog(
+        'INFO',
+        `已清除初始序列埠殘留緩衝 (${this.rxBuffer.length} bytes)`
+      );
+      this.rxBuffer = [];
+    }
+
     this.emitLog(
       'INFO',
       `已開啟 ${this.getPortLabel()} (${options.baudRate} bps, 8N1)`
@@ -113,14 +147,83 @@ export class WebSerialModbusClient {
 
   public async disconnect(): Promise<void> {
     const port = this.port;
+    const reader = this.reader;
+    const readLoopPromise = this.readLoopPromise;
+
+    if (!port && !readLoopPromise) return;
+
+    this.isDisconnecting = true;
     this.port = null;
-    if (!port) return;
+    this.rxNotify?.();
+
+    if (reader) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancel errors while disconnecting
+      }
+    }
+
+    if (readLoopPromise) {
+      try {
+        await readLoopPromise;
+      } catch {
+        // Ignore read loop errors during disconnect
+      }
+      this.readLoopPromise = null;
+    }
+
+    this.rxBuffer = [];
+    this.rxNotify = null;
+    this.rxError = null;
+
+    if (port) {
+      try {
+        await port.close();
+        this.emitLog('INFO', '序列埠已斷開連線');
+      } catch (err) {
+        this.emitLog('ERR', `關閉序列埠時發生錯誤: ${String(err)}`);
+      }
+    }
+  }
+
+  private async runReadLoop(port: SerialPort): Promise<void> {
+    if (!port.readable) return;
+    const reader = port.readable.getReader();
+    this.reader = reader;
 
     try {
-      await port.close();
-      this.emitLog('INFO', '序列埠已斷開連線');
+      while (!this.isDisconnecting) {
+        const { value, done } = await reader.read();
+        if (value && value.length > 0) {
+          for (let i = 0; i < value.length; i++) {
+            this.rxBuffer.push(value[i]);
+          }
+          if (this.rxBuffer.length > MAX_RX_BUFFER_BYTES) {
+            this.rxBuffer.splice(0, this.rxBuffer.length - MAX_RX_BUFFER_BYTES);
+          }
+          this.rxNotify?.();
+        }
+        if (done) {
+          if (!this.isDisconnecting) {
+            this.rxError = new Error('序列埠讀取串流已關閉');
+            this.rxNotify?.();
+          }
+          break;
+        }
+      }
     } catch (err) {
-      this.emitLog('ERR', `關閉序列埠時發生錯誤: ${String(err)}`);
+      if (!this.isDisconnecting) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.rxError = error;
+        this.emitLog('ERR', `序列埠讀取錯誤: ${error.message}`);
+        this.rxNotify?.();
+      }
+    } finally {
+      reader.releaseLock();
+      if (this.reader === reader) {
+        this.reader = null;
+      }
     }
   }
 
@@ -205,8 +308,17 @@ export class WebSerialModbusClient {
     expectedLength: number,
     timeoutMs: number
   ): Promise<Uint8Array> {
-    if (!this.port || !this.port.writable || !this.port.readable) {
+    if (!this.port || !this.port.writable || !this.port.readable || this.isDisconnecting) {
       throw new Error('尚未連接序列埠');
+    }
+
+    if (this.rxError) {
+      throw this.rxError;
+    }
+
+    if (this.rxBuffer.length > 0) {
+      this.emitLog('INFO', `已清除殘留 RX 緩衝區 (${this.rxBuffer.length} bytes)`);
+      this.rxBuffer = [];
     }
 
     // Write request
@@ -218,7 +330,7 @@ export class WebSerialModbusClient {
       writer.releaseLock();
     }
 
-    // Read response with timeout & expected-length framing
+    // Read response with sliding-window CRC framing & timeout
     const response = await this.readFrame(slaveId, functionCode, expectedLength, timeoutMs);
     this.emitLog('RX', toHexString(response));
 
@@ -243,65 +355,111 @@ export class WebSerialModbusClient {
     return response;
   }
 
-  private async readFrame(
+  private tryExtractValidFrame(
+    slaveId: number,
+    functionCode: number,
+    expectedLength: number
+  ): Uint8Array | null {
+    const targetSlave = slaveId & 0xff;
+    const exceptionFc = functionCode | 0x80;
+
+    for (let i = 0; i < this.rxBuffer.length; i++) {
+      if (this.rxBuffer[i] !== targetSlave) {
+        continue;
+      }
+
+      if (i + 5 <= this.rxBuffer.length && this.rxBuffer[i + 1] === exceptionFc) {
+        const candidate = new Uint8Array(this.rxBuffer.slice(i, i + 5));
+        if (verifyCrc16(candidate)) {
+          this.rxBuffer.splice(0, i + 5);
+          return candidate;
+        }
+      }
+
+      if (i + expectedLength <= this.rxBuffer.length && this.rxBuffer[i + 1] === functionCode) {
+        const candidate = new Uint8Array(this.rxBuffer.slice(i, i + expectedLength));
+        if (verifyCrc16(candidate)) {
+          this.rxBuffer.splice(0, i + expectedLength);
+          return candidate;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private readFrame(
     slaveId: number,
     functionCode: number,
     expectedLength: number,
     timeoutMs: number
   ): Promise<Uint8Array> {
-    if (!this.port?.readable) {
-      throw new Error('序列埠不可讀');
+    const immediate = this.tryExtractValidFrame(slaveId, functionCode, expectedLength);
+    if (immediate) {
+      return Promise.resolve(immediate);
+    }
+    if (this.rxError) {
+      return Promise.reject(this.rxError);
+    }
+    if (this.isDisconnecting) {
+      return Promise.reject(new Error('序列埠已斷開連線'));
     }
 
-    const reader = this.port.readable.getReader();
-    const buffer: number[] = [];
-    let timedOut = false;
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let settled = false;
 
-    const timer = window.setTimeout(() => {
-      timedOut = true;
-      void reader.cancel();
-    }, timeoutMs);
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        if (this.rxNotify === onUpdate) {
+          this.rxNotify = null;
+        }
+      };
 
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (value && value.length > 0) {
-          for (let i = 0; i < value.length; i++) {
-            buffer.push(value[i]);
-          }
+      const onUpdate = () => {
+        if (settled) return;
 
-          // Check for 5-byte Modbus exception frame first
-          if (
-            buffer.length >= 5 &&
-            buffer[0] === (slaveId & 0xff) &&
-            buffer[1] === (functionCode | 0x80)
-          ) {
-            const candidate = new Uint8Array(buffer.slice(0, 5));
-            if (verifyCrc16(candidate)) {
-              return candidate;
-            }
-          }
-
-          // Check for normal expected length frame
-          if (buffer.length >= expectedLength) {
-            return new Uint8Array(buffer.slice(0, expectedLength));
-          }
+        const frame = this.tryExtractValidFrame(slaveId, functionCode, expectedLength);
+        if (frame) {
+          settled = true;
+          cleanup();
+          resolve(frame);
+          return;
         }
 
-        if (done) {
-          break;
+        if (this.rxError) {
+          settled = true;
+          cleanup();
+          reject(this.rxError);
+          return;
         }
-      }
-    } finally {
-      window.clearTimeout(timer);
-      reader.releaseLock();
-    }
 
-    if (timedOut) {
-      const partial = buffer.length > 0 ? ` (已收到 ${buffer.length} bytes: ${toHexString(new Uint8Array(buffer))})` : '';
-      throw new Error(`通訊逾時 (${timeoutMs}ms)${partial}`);
-    }
+        if (this.isDisconnecting) {
+          settled = true;
+          cleanup();
+          reject(new Error('序列埠已斷開連線'));
+        }
+      };
 
-    throw new Error(`序列埠提前關閉 (僅收到 ${buffer.length}/${expectedLength} bytes)`);
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+
+        if (this.rxBuffer.length > 0) {
+          const raw = new Uint8Array(this.rxBuffer);
+          this.rxBuffer = [];
+          const hex = toHexString(raw);
+          this.emitLog('RX', hex);
+          reject(
+            new Error(`CRC 校驗失敗（請確認鮑率、設備位址或 RS-485 接線）: ${hex}`)
+          );
+        } else {
+          reject(new Error(`通訊逾時 (${timeoutMs}ms)`));
+        }
+      }, timeoutMs);
+
+      this.rxNotify = onUpdate;
+      onUpdate();
+    });
   }
 }

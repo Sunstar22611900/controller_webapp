@@ -22,9 +22,11 @@ import {
   BAUD_RATES,
   type ControllerMode,
   DUAL_STATUS_MAP,
+  formatRegisterValue,
+  getRegisterDefinition,
   type MonitorSnapshot,
   parseMonitorRegisters,
-  QUICK_WRITE_PRESETS,
+  QUICK_WRITE_PRESETS_BY_MODE,
   SINGLE_STATUS_MAP,
 } from './modbus/registers';
 
@@ -53,6 +55,7 @@ export default function App() {
   const [readResult, setReadResult] = useState<{ addr: number; value: number }[]>([]);
 
   // Manual 0x06 Write state
+  const [selectedPresetIdx, setSelectedPresetIdx] = useState<string>('');
   const [writeAddrHex, setWriteAddrHex] = useState<string>('0009');
   const [writeValue, setWriteValue] = useState<string>('0');
   const [writeFeedback, setWriteFeedback] = useState<string | null>(null);
@@ -89,6 +92,14 @@ export default function App() {
       void clientRef.current?.disconnect();
     };
   }, [stopPolling]);
+
+  const handleModeChange = (nextMode: ControllerMode) => {
+    setMode(nextMode);
+    setSelectedPresetIdx('');
+    setWriteAddrHex(nextMode === 'dual' ? '0009' : '0006');
+    setWriteValue('0');
+    setWriteFeedback(null);
+  };
 
   const handleConnect = async () => {
     setErrorBanner(null);
@@ -214,10 +225,13 @@ export default function App() {
       return;
     }
 
-    if (mode === 'dual' && addr === 0x000d && val !== 0) {
-      const confirmed = window.confirm(
-        '警告：寫入 000DH 將觸發控制器「恢復出廠設置」並重啟，確定要執行嗎？'
-      );
+    const def = getRegisterDefinition(mode, addr);
+    if (def?.isFactoryReset && val === (def.factoryResetValue ?? 5)) {
+      const warningMsg =
+        mode === 'dual'
+          ? '警告：寫入 000DH = 5 將觸發雙組控制器「恢復出廠預設」，重置 0003H~0027H 為預設值（通訊位址及鮑率重新送電後生效），確定要執行嗎？'
+          : '警告：寫入 0007H = 5 將觸發單組控制器「恢復出廠預設」，重置 0003H~000DH 為預設值（通訊位址及鮑率也會重置），確定要執行嗎？';
+      const confirmed = window.confirm(warningMsg);
       if (!confirmed) return;
     }
 
@@ -231,6 +245,14 @@ export default function App() {
       setErrorBanner(`寫入 0x06 失敗：${msg}`);
     }
   };
+
+  const presets = QUICK_WRITE_PRESETS_BY_MODE[mode];
+  const validRangeLabel = mode === 'dual' ? '0000H ~ 0027H' : '0000H ~ 000DH';
+  const parsedWriteAddr =
+    writeAddrHex.trim() === '' ? Number.NaN : parseInt(writeAddrHex, 16);
+  const writeAddrDef = Number.isNaN(parsedWriteAddr)
+    ? undefined
+    : getRegisterDefinition(mode, parsedWriteAddr);
 
   const statusMap = mode === 'dual' ? DUAL_STATUS_MAP : SINGLE_STATUS_MAP;
   const statusAInfo =
@@ -266,7 +288,7 @@ export default function App() {
             <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setMode('dual')}
+                onClick={() => handleModeChange('dual')}
                 className={`px-3 py-1.5 rounded-md font-medium transition ${
                   mode === 'dual'
                     ? 'bg-sky-600 text-white'
@@ -277,7 +299,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setMode('single')}
+                onClick={() => handleModeChange('single')}
                 className={`px-3 py-1.5 rounded-md font-medium transition ${
                   mode === 'single'
                     ? 'bg-sky-600 text-white'
@@ -588,27 +610,45 @@ export default function App() {
             </div>
 
             {readResult.length > 0 && (
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-800">
-                <table className="w-full text-xs font-mono">
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-800">
+                <table className="w-full text-xs">
                   <thead className="bg-slate-950 text-slate-400 sticky top-0">
                     <tr>
-                      <th className="text-left px-3 py-2">暫存器位址</th>
-                      <th className="text-right px-3 py-2">十進位 (Dec)</th>
-                      <th className="text-right px-3 py-2">十六進位 (Hex)</th>
+                      <th className="text-left px-3 py-2 font-mono">位址</th>
+                      <th className="text-left px-3 py-2">參數名稱</th>
+                      <th className="text-right px-3 py-2 font-mono">十進位</th>
+                      <th className="text-right px-3 py-2 font-mono">Hex</th>
+                      <th className="text-left px-3 py-2">換算 / 說明</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80">
-                    {readResult.map((row) => (
-                      <tr key={row.addr} className="hover:bg-slate-800/40">
-                        <td className="px-3 py-1.5 text-sky-400">
-                          {row.addr.toString(16).toUpperCase().padStart(4, '0')}H
-                        </td>
-                        <td className="px-3 py-1.5 text-right text-slate-100">{row.value}</td>
-                        <td className="px-3 py-1.5 text-right text-slate-400">
-                          0x{row.value.toString(16).toUpperCase().padStart(4, '0')}
-                        </td>
-                      </tr>
-                    ))}
+                    {readResult.map((row) => {
+                      const def = getRegisterDefinition(mode, row.addr);
+                      const formatted = formatRegisterValue(def, row.value);
+                      return (
+                        <tr key={row.addr} className="hover:bg-slate-800/40">
+                          <td className="px-3 py-1.5 font-mono text-sky-400 whitespace-nowrap">
+                            {row.addr.toString(16).toUpperCase().padStart(4, '0')}H
+                          </td>
+                          <td className="px-3 py-1.5 text-slate-200 whitespace-nowrap">
+                            {def ? def.name : <span className="text-amber-400">超出定義範圍</span>}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono text-slate-100">
+                            {row.value}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono text-slate-400">
+                            0x{row.value.toString(16).toUpperCase().padStart(4, '0')}
+                          </td>
+                          <td className="px-3 py-1.5 text-slate-300">
+                            {def ? (
+                              formatted
+                            ) : (
+                              <span className="text-amber-400/90">超出定義範圍</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -622,11 +662,16 @@ export default function App() {
             </h2>
 
             <div>
-              <label className="block text-xs text-slate-400 mb-1">常用測試暫存器快捷填入</label>
+              <label className="block text-xs text-slate-400 mb-1">
+                常用測試暫存器快捷填入（目前：{mode === 'dual' ? '雙控制器' : '單控制器'}）
+              </label>
               <select
-                defaultValue=""
+                value={selectedPresetIdx}
                 onChange={(e) => {
-                  const preset = QUICK_WRITE_PRESETS[Number(e.target.value)];
+                  const idxStr = e.target.value;
+                  setSelectedPresetIdx(idxStr);
+                  if (idxStr === '') return;
+                  const preset = presets[Number(idxStr)];
                   if (!preset) return;
                   setWriteAddrHex(preset.addr.toString(16).toUpperCase().padStart(4, '0'));
                   setWriteValue(String(preset.sampleValue));
@@ -634,8 +679,8 @@ export default function App() {
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200"
               >
                 <option value="">-- 選擇預設暫存器 --</option>
-                {QUICK_WRITE_PRESETS.map((p, idx) => (
-                  <option key={p.addr} value={idx}>
+                {presets.map((p, idx) => (
+                  <option key={p.addr} value={String(idx)}>
                     {p.label}
                   </option>
                 ))}
@@ -652,9 +697,10 @@ export default function App() {
                   <input
                     type="text"
                     value={writeAddrHex}
-                    onChange={(e) =>
-                      setWriteAddrHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4))
-                    }
+                    onChange={(e) => {
+                      setSelectedPresetIdx('');
+                      setWriteAddrHex(e.target.value.replace(/[^0-9a-fA-F]/g, '').slice(0, 4));
+                    }}
                     className="w-20 bg-slate-950 border border-slate-700 rounded-r-lg px-2.5 py-2 text-sm font-mono text-slate-100 uppercase"
                   />
                 </div>
@@ -682,6 +728,48 @@ export default function App() {
                 寫入 (0x06)
               </button>
             </div>
+
+            {/* Target register metadata hint */}
+            {Number.isNaN(parsedWriteAddr) ? (
+              <div className="px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-400">
+                請輸入有效的十六進位暫存器位址（目前模式有效範圍：{validRangeLabel}）。
+              </div>
+            ) : writeAddrDef ? (
+              <div
+                className={`px-3 py-2.5 rounded-lg border text-xs space-y-1 ${
+                  writeAddrDef.access === 'R'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    : 'bg-slate-950/80 border-slate-800 text-slate-300'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold text-sky-400">
+                    {writeAddrDef.addr.toString(16).toUpperCase().padStart(4, '0')}H
+                  </span>
+                  <span className="font-semibold text-white">{writeAddrDef.name}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-medium ${
+                      writeAddrDef.access === 'R'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    }`}
+                  >
+                    {writeAddrDef.access === 'R' ? 'R 唯讀' : 'RW 可讀寫'}
+                  </span>
+                </div>
+                <div className="text-slate-300">{writeAddrDef.description}</div>
+                {writeAddrDef.access === 'R' && (
+                  <div className="text-amber-300 font-medium">
+                    注意：此暫存器為唯讀 (R)，送出 0x06 寫入預期會遭控制器拒絕。
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                位址 {parsedWriteAddr.toString(16).toUpperCase().padStart(4, '0')}H 超出「
+                {mode === 'dual' ? '雙控制器' : '單控制器'}」有效範圍（{validRangeLabel}），寫入將回傳錯誤。
+              </div>
+            )}
 
             {writeFeedback && (
               <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">

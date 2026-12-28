@@ -1,22 +1,486 @@
 export type ControllerMode = 'dual' | 'single';
 
+export type RegisterAccess = 'R' | 'RW';
+
+export interface RegisterDefinition {
+  addr: number;
+  name: string;
+  access: RegisterAccess;
+  description: string;
+  min?: number;
+  max?: number;
+  options?: Record<number, string>;
+  formatValue?: (raw: number) => string;
+  isFactoryReset?: boolean;
+  factoryResetValue?: number;
+}
+
+export interface QuickWritePreset {
+  label: string;
+  addr: number;
+  sampleValue: number;
+}
+
 export const BAUD_RATES = [4800, 9600, 19200, 38400, 57600] as const;
 
-export const DUAL_STATUS_MAP: Record<number, { label: string; isError: boolean }> = {
+const STATUS_CODE_OPTIONS: Record<number, string> = {
+  0: '正常',
+  1: '電流控制信號斷路',
+  2: '電流控制信號過載',
+  3: '線圈開路',
+  4: '線圈短路',
+};
+
+const CONTROLLER_STATUS_MAP: Record<number, { label: string; isError: boolean }> = {
   0: { label: '正常', isError: false },
-  1: { label: '4~20mA信號開路', isError: true },
-  2: { label: '4~20mA信號過載', isError: true },
+  1: { label: '電流控制信號斷路', isError: true },
+  2: { label: '電流控制信號過載', isError: true },
   3: { label: '線圈開路', isError: true },
   4: { label: '線圈短路', isError: true },
 };
 
-export const SINGLE_STATUS_MAP: Record<number, { label: string; isError: boolean }> = {
-  0: { label: '正常', isError: false },
-  1: { label: '信號斷線', isError: true },
-  2: { label: '過載', isError: true },
-  3: { label: '線圈開路', isError: true },
-  4: { label: '線圈短路', isError: true },
+export const DUAL_STATUS_MAP = CONTROLLER_STATUS_MAP;
+export const SINGLE_STATUS_MAP = CONTROLLER_STATUS_MAP;
+
+const formatCurrentAWithMa = (raw: number): string =>
+  `${(raw / 100).toFixed(2)} A (${raw * 10} mA)`;
+const formatCurrentA = (raw: number): string => `${(raw / 100).toFixed(2)} A`;
+const formatTenthsPercent = (raw: number): string => `${(raw / 10).toFixed(1)} %`;
+const formatWholePercent = (raw: number): string => `${raw} %`;
+const formatTenthsSeconds = (raw: number): string => `${(raw / 10).toFixed(1)} s`;
+const formatFreq10Hz = (raw: number): string => `${raw * 10} Hz`;
+
+const SIGNAL_TYPE_OPTIONS: Record<number, string> = {
+  0: '0~10V (預設)',
+  1: '0~5V',
+  2: '4~20mA',
 };
+
+const FEEDBACK_SIGNAL_OPTIONS: Record<number, string> = {
+  0: 'off',
+  1: '信號1',
+  2: '信號2',
+};
+
+const BAUD_OPTION_LABELS: Record<number, string> = {
+  0: '4800',
+  1: '9600',
+  2: '19200 (預設)',
+  3: '38400',
+  4: '57600',
+};
+
+function createDualChannelSettings(
+  prefix: 'A' | 'B',
+  baseAddr: number,
+  inputOptions: Record<number, string>,
+  inputDesc: string
+): RegisterDefinition[] {
+  return [
+    {
+      addr: baseAddr,
+      name: `${prefix}輸入信號選擇`,
+      access: 'RW',
+      description: inputDesc,
+      min: 0,
+      max: Math.max(...Object.keys(inputOptions).map(Number)),
+      options: inputOptions,
+    },
+    {
+      addr: baseAddr + 1,
+      name: `${prefix}反饋信號`,
+      access: 'RW',
+      description: '0: off；1: 信號1；2: 信號2',
+      min: 0,
+      max: 2,
+      options: FEEDBACK_SIGNAL_OPTIONS,
+    },
+    {
+      addr: baseAddr + 2,
+      name: `${prefix}最大電流`,
+      access: 'RW',
+      description: '0.20~3.00A，單位 0.01A (例: 300 → 3.00A)',
+      min: 20,
+      max: 300,
+      formatValue: formatCurrentA,
+    },
+    {
+      addr: baseAddr + 3,
+      name: `${prefix}最小電流`,
+      access: 'RW',
+      description: '0.00~1.00A，單位 0.01A (例: 100 → 1.00A)',
+      min: 0,
+      max: 100,
+      formatValue: formatCurrentA,
+    },
+    {
+      addr: baseAddr + 4,
+      name: `${prefix}電流上升時間`,
+      access: 'RW',
+      description: '0.1~5.0s，單位 0.1s (例: 50 → 5.0s)',
+      min: 1,
+      max: 50,
+      formatValue: formatTenthsSeconds,
+    },
+    {
+      addr: baseAddr + 5,
+      name: `${prefix}電流下降時間`,
+      access: 'RW',
+      description: '0.1~5.0s，單位 0.1s (例: 10 → 1.0s)',
+      min: 1,
+      max: 50,
+      formatValue: formatTenthsSeconds,
+    },
+    {
+      addr: baseAddr + 6,
+      name: `${prefix}指令死區`,
+      access: 'RW',
+      description: '0~5%，單位 1% (例: 5 → 5%)',
+      min: 0,
+      max: 5,
+      formatValue: formatWholePercent,
+    },
+    {
+      addr: baseAddr + 7,
+      name: `${prefix} PWM 頻率`,
+      access: 'RW',
+      description: '70~1000Hz，單位 10Hz (例: 35 → 350Hz)',
+      min: 7,
+      max: 100,
+      formatValue: formatFreq10Hz,
+    },
+    {
+      addr: baseAddr + 8,
+      name: `${prefix} 震顫頻率`,
+      access: 'RW',
+      description: '70~500Hz，單位 10Hz (例: 35 → 350Hz)',
+      min: 7,
+      max: 50,
+      formatValue: formatFreq10Hz,
+    },
+    {
+      addr: baseAddr + 9,
+      name: `${prefix} 震顫幅度`,
+      access: 'RW',
+      description: '0~25%，單位 1% (例: 10 → 10%)',
+      min: 0,
+      max: 25,
+      formatValue: formatWholePercent,
+    },
+  ];
+}
+
+/** 雙比例控制器 SY-DPCA-P-2 / SY-DPCA-C-2 暫存器表 (0000H ~ 0027H) */
+export const DUAL_REGISTERS: readonly RegisterDefinition[] = [
+  {
+    addr: 0x0000,
+    name: 'A組輸出電流',
+    access: 'R',
+    description: '單位 0.01A (例: 67 → 0.67A)',
+    formatValue: formatCurrentAWithMa,
+  },
+  {
+    addr: 0x0001,
+    name: 'A組目前輸入信號',
+    access: 'R',
+    description: '單位 0.1% (例: 356 → 35.6%)',
+    formatValue: formatTenthsPercent,
+  },
+  {
+    addr: 0x0002,
+    name: 'A組目前狀態',
+    access: 'R',
+    description: '0: 正常；1: 電流控制信號斷路；2: 電流控制信號過載；3: 線圈開路；4: 線圈短路',
+    options: STATUS_CODE_OPTIONS,
+  },
+  {
+    addr: 0x0003,
+    name: 'B組輸出電流',
+    access: 'R',
+    description: '單位 0.01A (例: 67 → 0.67A)',
+    formatValue: formatCurrentAWithMa,
+  },
+  {
+    addr: 0x0004,
+    name: 'B組目前輸入信號',
+    access: 'R',
+    description: '單位 0.1% (例: 356 → 35.6%)',
+    formatValue: formatTenthsPercent,
+  },
+  {
+    addr: 0x0005,
+    name: 'B組目前狀態',
+    access: 'R',
+    description: '0: 正常；1: 電流控制信號斷路；2: 電流控制信號過載；3: 線圈開路；4: 線圈短路',
+    options: STATUS_CODE_OPTIONS,
+  },
+  {
+    addr: 0x0006,
+    name: '第1信號選擇',
+    access: 'RW',
+    description: '0: 0~10V (預設)；1: 0~5V；2: 4~20mA',
+    min: 0,
+    max: 2,
+    options: SIGNAL_TYPE_OPTIONS,
+  },
+  {
+    addr: 0x0007,
+    name: '第2信號選擇',
+    access: 'RW',
+    description: '0: 0~10V (預設)；1: 0~5V；2: 4~20mA',
+    min: 0,
+    max: 2,
+    options: SIGNAL_TYPE_OPTIONS,
+  },
+  {
+    addr: 0x0008,
+    name: '面板顯示模式',
+    access: 'RW',
+    description: '0: 顯示A組電流 (預設)；1: 顯示A組輸入信號；2: 顯示B組電流；3: 顯示B組輸入信號；4: 不顯示',
+    min: 0,
+    max: 4,
+    options: {
+      0: '顯示A組電流 (預設)',
+      1: '顯示A組輸入信號',
+      2: '顯示B組電流',
+      3: '顯示B組輸入信號',
+      4: '不顯示',
+    },
+  },
+  {
+    addr: 0x0009,
+    name: '485 控制信號(1)',
+    access: 'RW',
+    description: '0~100%，單位 1% (例: 80 → 80%)',
+    min: 0,
+    max: 100,
+    formatValue: formatWholePercent,
+  },
+  {
+    addr: 0x000a,
+    name: '485 控制信號(2)',
+    access: 'RW',
+    description: '0~100%，單位 1% (例: 80 → 80%)',
+    min: 0,
+    max: 100,
+    formatValue: formatWholePercent,
+  },
+  {
+    addr: 0x000b,
+    name: '設備位址調整',
+    access: 'RW',
+    description: '1 (01h) ~ 247 (F7h)（重新送電後變更生效）',
+    min: 1,
+    max: 247,
+  },
+  {
+    addr: 0x000c,
+    name: '設備鮑率調整',
+    access: 'RW',
+    description: '0: 4800；1: 9600；2: 19200 (預設)；3: 38400；4: 57600（重新送電後變更生效）',
+    min: 0,
+    max: 4,
+    options: BAUD_OPTION_LABELS,
+  },
+  {
+    addr: 0x000d,
+    name: '恢復出廠預設',
+    access: 'RW',
+    description: '寫入 5 可重置 0003H~0027H 為預設值（通訊位址及鮑率重新送電後生效）',
+    min: 5,
+    max: 5,
+    isFactoryReset: true,
+    factoryResetValue: 5,
+  },
+  ...createDualChannelSettings(
+    'A',
+    0x000e,
+    { 0: '信號1', 1: '485(1)' },
+    '0: 信號1；1: 485(1)'
+  ),
+  ...createDualChannelSettings(
+    'B',
+    0x0018,
+    { 0: '無輸出', 1: '信號1', 2: '信號2', 3: '485(1)', 4: '485(2)' },
+    '0: 無輸出；1: 信號1；2: 信號2；3: 485(1)；4: 485(2)'
+  ),
+  { addr: 0x0022, name: 'A組反饋信號 P', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+  { addr: 0x0023, name: 'A組反饋信號 I', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+  { addr: 0x0024, name: 'A組反饋信號 D', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+  { addr: 0x0025, name: 'B組反饋信號 P', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+  { addr: 0x0026, name: 'B組反饋信號 I', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+  { addr: 0x0027, name: 'B組反饋信號 D', access: 'RW', description: '0~1000', min: 0, max: 1000 },
+];
+
+/** 單比例控制器 SY-DPCA-P-1 / SY-DPCA-C-1 暫存器表 (0000H ~ 000DH) */
+export const SINGLE_REGISTERS: readonly RegisterDefinition[] = [
+  {
+    addr: 0x0000,
+    name: '目前輸出電流',
+    access: 'R',
+    description: '單位 0.01A (例: 67 → 0.67A)',
+    formatValue: formatCurrentAWithMa,
+  },
+  {
+    addr: 0x0001,
+    name: '目前輸入信號',
+    access: 'R',
+    description: '單位 0.1% (例: 356 → 35.6%)',
+    formatValue: formatTenthsPercent,
+  },
+  {
+    addr: 0x0002,
+    name: '目前狀態',
+    access: 'R',
+    description: '0: 正常；1: 電流控制信號斷路；2: 電流控制信號過載；3: 線圈開路；4: 線圈短路',
+    options: STATUS_CODE_OPTIONS,
+  },
+  {
+    addr: 0x0003,
+    name: '輸入信號選擇',
+    access: 'RW',
+    description: '0: 0~10V (預設)；1: 0~5V；2: 4~20mA；3: RS485；4: 面板按鈕',
+    min: 0,
+    max: 4,
+    options: {
+      0: '0~10V (預設)',
+      1: '0~5V',
+      2: '4~20mA',
+      3: 'RS485',
+      4: '面板按鈕',
+    },
+  },
+  {
+    addr: 0x0004,
+    name: '致能模式開關',
+    access: 'RW',
+    description: '0: 關閉 (預設)；1: 開啟',
+    min: 0,
+    max: 1,
+    options: {
+      0: '關閉 (預設)',
+      1: '開啟',
+    },
+  },
+  {
+    addr: 0x0005,
+    name: '面板顯示模式',
+    access: 'RW',
+    description: '0: 顯示電流 (預設)；1: 顯示輸入信號；2: 不顯示',
+    min: 0,
+    max: 2,
+    options: {
+      0: '顯示電流 (預設)',
+      1: '顯示輸入信號',
+      2: '不顯示',
+    },
+  },
+  {
+    addr: 0x0006,
+    name: '485 控制信號',
+    access: 'RW',
+    description: '0~100%，單位 1% (例: 80 → 80%)',
+    min: 0,
+    max: 100,
+    formatValue: formatWholePercent,
+  },
+  {
+    addr: 0x0007,
+    name: '恢復出廠預設',
+    access: 'RW',
+    description: '寫入 5 可重置 0003H~000DH 為預設值（通訊位址及鮑率也會重置）',
+    min: 5,
+    max: 5,
+    isFactoryReset: true,
+    factoryResetValue: 5,
+  },
+  {
+    addr: 0x0008,
+    name: '最大電流',
+    access: 'RW',
+    description: '0.20~3.00A，單位 0.01A (例: 300 → 3.00A)',
+    min: 20,
+    max: 300,
+    formatValue: formatCurrentA,
+  },
+  {
+    addr: 0x0009,
+    name: '最小電流',
+    access: 'RW',
+    description: '0.00~1.00A，單位 0.01A (例: 100 → 1.00A)',
+    min: 0,
+    max: 100,
+    formatValue: formatCurrentA,
+  },
+  {
+    addr: 0x000a,
+    name: '電流上升時間',
+    access: 'RW',
+    description: '0.1~5.0s，單位 0.1s (例: 50 → 5.0s)',
+    min: 1,
+    max: 50,
+    formatValue: formatTenthsSeconds,
+  },
+  {
+    addr: 0x000b,
+    name: '電流下降時間',
+    access: 'RW',
+    description: '0.1~5.0s，單位 0.1s (例: 10 → 1.0s)',
+    min: 1,
+    max: 50,
+    formatValue: formatTenthsSeconds,
+  },
+  {
+    addr: 0x000c,
+    name: '震顫頻率',
+    access: 'RW',
+    description: '70~350Hz，單位 10Hz (例: 35 → 350Hz)',
+    min: 7,
+    max: 35,
+    formatValue: formatFreq10Hz,
+  },
+  {
+    addr: 0x000d,
+    name: '指令死區',
+    access: 'RW',
+    description: '0~5%，單位 1% (例: 5 → 5%)',
+    min: 0,
+    max: 5,
+    formatValue: formatWholePercent,
+  },
+];
+
+const REGISTER_MAPS: Record<ControllerMode, Map<number, RegisterDefinition>> = {
+  dual: new Map(DUAL_REGISTERS.map((reg) => [reg.addr, reg])),
+  single: new Map(SINGLE_REGISTERS.map((reg) => [reg.addr, reg])),
+};
+
+export function getRegisters(mode: ControllerMode): readonly RegisterDefinition[] {
+  return mode === 'dual' ? DUAL_REGISTERS : SINGLE_REGISTERS;
+}
+
+export function getRegisterDefinition(
+  mode: ControllerMode,
+  addr: number
+): RegisterDefinition | undefined {
+  return REGISTER_MAPS[mode].get(addr);
+}
+
+export function formatRegisterValue(
+  def: RegisterDefinition | undefined,
+  raw: number
+): string {
+  if (!def) {
+    return '超出定義範圍';
+  }
+  if (def.options) {
+    return def.options[raw] ?? `未定義選項 (${raw})`;
+  }
+  if (def.formatValue) {
+    return def.formatValue(raw);
+  }
+  return String(raw);
+}
 
 export interface MonitorSnapshot {
   currentAMa: number;
@@ -61,10 +525,26 @@ export function parseMonitorRegisters(
   };
 }
 
-export const QUICK_WRITE_PRESETS = [
-  { label: '0009H 第一組 RS485 信號 (0~1000 = 0~100%)', addr: 0x0009, sampleValue: 500 },
-  { label: '000AH 第二組 RS485 信號 (0~1000 = 0~100%)', addr: 0x000a, sampleValue: 500 },
-  { label: '000FH A組最大電流 (raw 10=0.1A)', addr: 0x000f, sampleValue: 150 },
-  { label: '0010H A組最小電流 (raw 10=0.1A)', addr: 0x0010, sampleValue: 30 },
-  { label: '000DH 恢復出廠設置 (謹慎使用!)', addr: 0x000d, sampleValue: 1 },
-] as const;
+export const QUICK_WRITE_PRESETS_BY_MODE: Record<
+  ControllerMode,
+  readonly QuickWritePreset[]
+> = {
+  dual: [
+    { label: '0009H 485 控制信號(1) (0~100%，單位 1%)', addr: 0x0009, sampleValue: 50 },
+    { label: '000AH 485 控制信號(2) (0~100%，單位 1%)', addr: 0x000a, sampleValue: 50 },
+    { label: '0010H A最大電流 (0.20~3.00A，例 150=1.50A)', addr: 0x0010, sampleValue: 150 },
+    { label: '0011H A最小電流 (0.00~1.00A，例 30=0.30A)', addr: 0x0011, sampleValue: 30 },
+    { label: '001AH B最大電流 (0.20~3.00A，例 150=1.50A)', addr: 0x001a, sampleValue: 150 },
+    { label: '001BH B最小電流 (0.00~1.00A，例 30=0.30A)', addr: 0x001b, sampleValue: 30 },
+    { label: '000DH 恢復出廠預設 (寫入 5 重置，謹慎使用!)', addr: 0x000d, sampleValue: 5 },
+  ],
+  single: [
+    { label: '0006H 485 控制信號 (0~100%，單位 1%)', addr: 0x0006, sampleValue: 50 },
+    { label: '0003H 輸入信號選擇 (3=RS485)', addr: 0x0003, sampleValue: 3 },
+    { label: '0008H 最大電流 (0.20~3.00A，例 150=1.50A)', addr: 0x0008, sampleValue: 150 },
+    { label: '0009H 最小電流 (0.00~1.00A，例 30=0.30A)', addr: 0x0009, sampleValue: 30 },
+    { label: '000CH 震顫頻率 (70~350Hz，例 25=250Hz)', addr: 0x000c, sampleValue: 25 },
+    { label: '000DH 指令死區 (0~5%，單位 1%)', addr: 0x000d, sampleValue: 2 },
+    { label: '0007H 恢復出廠預設 (寫入 5 重置，謹慎使用!)', addr: 0x0007, sampleValue: 5 },
+  ],
+};
