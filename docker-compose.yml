@@ -1,0 +1,14 @@
+services:
+  sunstar-webapp:
+    build: .
+    container_name: sunstar-controller-webapp
+    restart: unless-stopped
+    ports:
+      - "${WEBAPP_PORT:-8088}:80"
+    networks:
+      - tunnel_net
+
+networks:
+  tunnel_net:
+    external: true
+    name: ocr-cloudflared_default
