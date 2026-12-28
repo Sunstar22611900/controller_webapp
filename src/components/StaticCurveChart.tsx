@@ -35,14 +35,15 @@ interface StaticCurveChartProps {
   mode: ControllerMode;
   topology?: DualControlTopology;
   topologyChangedFromSaved?: boolean;
+  embedded?: boolean;
   connected: boolean;
   busy: boolean;
-  pendingCurveChangesCount: number;
+  pendingCurveChangesCount?: number;
   channelA: ChannelCurveConfig;
   channelB?: ChannelCurveConfig;
   onDragChange: (channel: 'A' | 'B', patch: CurveDragPatch) => void;
-  onApplyCurve: () => void;
-  onResetCurve: () => void;
+  onApplyCurve?: () => void;
+  onResetCurve?: () => void;
 }
 
 interface DragState {
@@ -141,9 +142,10 @@ export default function StaticCurveChart({
   mode,
   topology,
   topologyChangedFromSaved = false,
+  embedded = false,
   connected,
   busy,
-  pendingCurveChangesCount,
+  pendingCurveChangesCount = 0,
   channelA,
   channelB,
   onDragChange,
@@ -152,6 +154,7 @@ export default function StaticCurveChart({
 }: StaticCurveChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [expanded, setExpanded] = useState<boolean>(true);
+  const isExpanded = embedded || expanded;
   const [showA, setShowA] = useState<boolean>(true);
   const [showB, setShowB] = useState<boolean>(true);
   const [hoverPct, setHoverPct] = useState<number | null>(null);
@@ -426,7 +429,7 @@ export default function StaticCurveChart({
             )
           )}
 
-          {hasAnyCurveData && (
+          {!embedded && hasAnyCurveData && (
             <>
               <button
                 type="button"
@@ -480,28 +483,30 @@ export default function StaticCurveChart({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
-          >
-            {expanded ? (
-              <>
-                <ChevronUp className="w-3.5 h-3.5" />
-                收合
-              </>
-            ) : (
-              <>
-                <ChevronDown className="w-3.5 h-3.5" />
-                展開
-              </>
-            )}
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
+            >
+              {expanded ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  收合
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  展開
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
-      {expanded && (
+      {isExpanded && (
         <>
           {!hasAnyCurveData ? (
             <div className="h-40 flex items-center justify-center rounded-lg border border-dashed border-slate-800 bg-slate-950/50 text-xs text-slate-500">
@@ -519,7 +524,9 @@ export default function StaticCurveChart({
                   onPointerLeave={() => {
                     if (!dragging) setHoverPct(null);
                   }}
-                  className={`w-full h-56 sm:h-60 block select-none touch-none ${
+                  className={`w-full block select-none touch-none ${
+                    embedded ? 'h-48' : 'h-56 sm:h-60'
+                  } ${
                     dragging ? 'cursor-grabbing' : 'cursor-crosshair'
                   }`}
                 >
@@ -777,7 +784,9 @@ export default function StaticCurveChart({
                   </span>
                 )}
                 <span className="ml-auto text-[11px] text-slate-400">
-                  拖動圓點可調整死區與最小／最大電流，完成後點擊「套用曲線設定」
+                  {embedded
+                    ? '可直接拖動圓點調整死區與最小／最大電流'
+                    : '拖動圓點可調整死區與最小／最大電流，完成後點擊「套用曲線設定」'}
                 </span>
               </div>
             </div>

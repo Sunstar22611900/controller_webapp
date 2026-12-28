@@ -14,6 +14,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  Wand2,
   Wrench,
 } from 'lucide-react';
 import CsvExportModal, {
@@ -22,6 +23,7 @@ import CsvExportModal, {
 } from './components/CsvExportModal';
 import DualRangeSlider from './components/DualRangeSlider';
 import ParameterPanel, { type ParameterBatchItem } from './components/ParameterPanel';
+import QuickSetupWizardModal from './components/QuickSetupWizardModal';
 import Sparkline from './components/Sparkline';
 import {
   isWebSerialSupported,
@@ -186,8 +188,9 @@ export default function App() {
   const [exportDefaultScope, setExportDefaultScope] = useState<ExportScope>('A');
   const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
 
-  // Tabs & Phase 2 parameter sync state
+  // Tabs & Phase 2/3 parameter & wizard state
   const [activeTab, setActiveTab] = useState<'params' | 'debug'>('params');
+  const [wizardOpen, setWizardOpen] = useState<boolean>(false);
   const [deviceValues, setDeviceValues] = useState<Record<number, number>>({});
   const [isReadingAll, setIsReadingAll] = useState<boolean>(false);
   const [writingAddr, setWritingAddr] = useState<number | null>(null);
@@ -663,6 +666,101 @@ export default function App() {
     }
   };
 
+  const handleWizardConnectAndRead = async (
+    targetMode: ControllerMode,
+    targetBaud: number,
+    targetSlaveId: number
+  ): Promise<Record<number, number>> => {
+    const client = clientRef.current;
+    if (!client) {
+      throw new Error('Modbus 客戶端未初始化');
+    }
+
+    setErrorBanner(null);
+    setMode(targetMode);
+    setBaudRate(targetBaud);
+    setSlaveId(targetSlaveId);
+    setWriteAddrHex(targetMode === 'dual' ? '0009' : '0006');
+
+    if (!client.connected) {
+      await client.connect({ baudRate: targetBaud });
+      setConnected(true);
+      setPortLabel(client.getPortLabel());
+    }
+
+    setIsReadingAll(true);
+    try {
+      const quantity = targetMode === 'dual' ? 40 : 14;
+      const regs = await client.readHoldingRegisters(
+        targetSlaveId,
+        0x0000,
+        quantity,
+        1500
+      );
+      const nextValues: Record<number, number> = {};
+      regs.forEach((value, idx) => {
+        nextValues[idx] = value;
+      });
+      setDeviceValues(nextValues);
+      setLastSyncedAt(formatTimeWithMs());
+      const snapshot = parseMonitorRegisters(
+        targetMode,
+        regs.slice(0, targetMode === 'dual' ? 6 : 3)
+      );
+      setMonitor(snapshot);
+      recordMonitorSnapshot(snapshot);
+      return nextValues;
+    } finally {
+      setIsReadingAll(false);
+    }
+  };
+
+  const handleWizardApplyParams = async (
+    targetMode: ControllerMode,
+    items: ParameterBatchItem[]
+  ): Promise<boolean> => {
+    const client = clientRef.current;
+    if (!client || !client.connected) {
+      setErrorBanner('尚未連接序列埠');
+      return false;
+    }
+    if (items.length === 0) return true;
+
+    setErrorBanner(null);
+    setParamFeedback(null);
+    setIsWritingBatch(true);
+
+    const orderedItems = orderBatchItemsSafely(targetMode, items, deviceValues);
+    let writtenCount = 0;
+    let currentItem: ParameterBatchItem | null = null;
+    try {
+      for (const item of orderedItems) {
+        currentItem = item;
+        await client.writeSingleRegister(slaveId, item.def.addr, item.rawValue, 1500);
+        setDeviceValues((prev) => ({ ...prev, [item.def.addr]: item.rawValue }));
+        writtenCount += 1;
+      }
+      setParamFeedback(
+        `快速設定精靈已完成寫入，共更新 ${writtenCount} 項參數`
+      );
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const failTarget = currentItem
+        ? `，失敗於 ${currentItem.def.name} ${currentItem.def.addr
+            .toString(16)
+            .toUpperCase()
+            .padStart(4, '0')}H = ${currentItem.rawValue}`
+        : '';
+      setErrorBanner(
+        `精靈寫入中斷（已成功 ${writtenCount}/${orderedItems.length} 項${failTarget}）：${msg}`
+      );
+      return false;
+    } finally {
+      setIsWritingBatch(false);
+    }
+  };
+
   const handleMonitorSliderChange = (controlAddr: number, nextValue: number) => {
     setMonitorSliderValues((prev) => ({ ...prev, [controlAddr]: nextValue }));
     if (!liveSliderWrite || !connected) return;
@@ -871,12 +969,21 @@ export default function App() {
                 SUNSTAR Modbus RTU WebApp
               </h1>
               <p className="text-xs text-slate-400">
-                階段二：即時監控、完整參數調校與工程除錯
+                階段三：即時監控、快速設定精靈、靜態曲線與完整調校
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWizardOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              快速設定精靈
+            </button>
+
             {/* Mode switch */}
             <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-xs">
               <button
@@ -1564,6 +1671,19 @@ export default function App() {
         defaultScope={exportDefaultScope}
         samples={history}
         onClose={() => setExportModalOpen(false)}
+      />
+
+      <QuickSetupWizardModal
+        open={wizardOpen}
+        currentMode={mode}
+        currentBaudRate={baudRate}
+        currentSlaveId={slaveId}
+        connected={connected}
+        deviceValues={deviceValues}
+        onClose={() => setWizardOpen(false)}
+        onDisconnect={handleDisconnect}
+        onConnectAndRead={handleWizardConnectAndRead}
+        onApplyWizardParams={handleWizardApplyParams}
       />
 
       {/* Floating Error Toast */}
