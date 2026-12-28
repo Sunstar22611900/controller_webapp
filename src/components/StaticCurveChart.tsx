@@ -575,8 +575,8 @@ export default function StaticCurveChart({
                           y2={y}
                           stroke={
                             tick === 0
-                              ? 'rgba(148, 163, 184, 0.3)'
-                              : 'rgba(148, 163, 184, 0.12)'
+                              ? 'var(--curve-grid-axis)'
+                              : 'var(--curve-grid-major)'
                           }
                           strokeWidth={1}
                         />
@@ -584,7 +584,7 @@ export default function StaticCurveChart({
                           x={PAD_LEFT - 8}
                           y={y + 3}
                           textAnchor="end"
-                          fill="#94a3b8"
+                          fill="var(--curve-label)"
                           fontSize="10"
                           fontFamily="ui-monospace, monospace"
                         >
@@ -608,12 +608,12 @@ export default function StaticCurveChart({
                         y2={PAD_TOP + PLOT_H}
                         stroke={
                           isMode3Center
-                            ? 'rgba(226, 232, 240, 0.32)'
+                            ? 'var(--curve-grid-center)'
                             : pct === 0
-                            ? 'rgba(148, 163, 184, 0.3)'
+                            ? 'var(--curve-grid-axis)'
                             : pct % 20 === 0
-                            ? 'rgba(148, 163, 184, 0.12)'
-                            : 'rgba(148, 163, 184, 0.05)'
+                            ? 'var(--curve-grid-major)'
+                            : 'var(--curve-grid-minor)'
                         }
                         strokeDasharray={isMode3Center ? '4 3' : undefined}
                         strokeWidth={1}
@@ -631,7 +631,11 @@ export default function StaticCurveChart({
                         x={toX(pct)}
                         y={SVG_H - 8}
                         textAnchor="middle"
-                        fill={isMode3Center ? '#e2e8f0' : '#94a3b8'}
+                        fill={
+                          isMode3Center
+                            ? 'var(--curve-label-strong)'
+                            : 'var(--curve-label)'
+                        }
                         fontWeight={isMode3Center ? '600' : '400'}
                         fontSize="10"
                         fontFamily="ui-monospace, monospace"
@@ -646,7 +650,7 @@ export default function StaticCurveChart({
                       x={toX(50)}
                       y={PAD_TOP + 10}
                       textAnchor="middle"
-                      fill="#94a3b8"
+                      fill="var(--curve-label)"
                       fontSize="10"
                     >
                       {t('curve.neutral50')}
@@ -724,10 +728,12 @@ export default function StaticCurveChart({
                                     fill={
                                       pt.handle === 'max'
                                         ? config.strokeHex
-                                        : '#020617'
+                                        : 'var(--curve-handle-bg)'
                                     }
                                     stroke={
-                                      isActiveDrag ? '#ffffff' : config.strokeHex
+                                      isActiveDrag
+                                        ? 'var(--curve-handle-active-stroke)'
+                                        : config.strokeHex
                                     }
                                     strokeWidth={2}
                                   />
@@ -748,7 +754,7 @@ export default function StaticCurveChart({
                         y1={PAD_TOP}
                         x2={toX(hoverPct)}
                         y2={PAD_TOP + PLOT_H}
-                        stroke="rgba(226, 232, 240, 0.4)"
+                        stroke="var(--curve-hover-line)"
                         strokeWidth={1}
                         strokeDasharray="3 3"
                       />
@@ -767,7 +773,7 @@ export default function StaticCurveChart({
                             cx={toX(hoverPct)}
                             cy={toY(yVal)}
                             r={3}
-                            fill="#ffffff"
+                            fill="var(--curve-hover-dot-bg)"
                             stroke={config.strokeHex}
                             strokeWidth={1.5}
                           />

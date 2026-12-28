@@ -858,23 +858,6 @@ export default function ParameterPanel({
 
   return (
     <div className="space-y-5">
-      {/* Static Curve placed directly under Real-time Monitor */}
-      {activeSection !== 'debug' && (
-        <StaticCurveChart
-          mode={mode}
-          topology={draftTopology}
-          topologyChangedFromSaved={topologyChangedFromSaved}
-          connected={connected}
-          busy={busy}
-          pendingCurveChangesCount={curveDirtyItems.length}
-          channelA={channelACurve}
-          channelB={channelBCurve}
-          onDragChange={handleCurveDragChange}
-          onApplyCurve={handleApplyCurve}
-          onResetCurve={handleResetCurve}
-        />
-      )}
-
       {/* Unified Action Toolbar + Category Navigation Bar + Nested Active Sub-Card */}
       <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1118,6 +1101,23 @@ export default function ParameterPanel({
 
         {activeSection === 'debug' && debugContent}
       </section>
+
+      {/* Static Curve placed below Parameter Panel */}
+      {activeSection !== 'debug' && (
+        <StaticCurveChart
+          mode={mode}
+          topology={draftTopology}
+          topologyChangedFromSaved={topologyChangedFromSaved}
+          connected={connected}
+          busy={busy}
+          pendingCurveChangesCount={curveDirtyItems.length}
+          channelA={channelACurve}
+          channelB={channelBCurve}
+          onDragChange={handleCurveDragChange}
+          onApplyCurve={handleApplyCurve}
+          onResetCurve={handleResetCurve}
+        />
+      )}
     </div>
   );
 }

@@ -20,6 +20,8 @@ export const zhTW = {
   'app.webSerialOk': 'Web Serial 可用',
   'app.webSerialUnsupported': '不支援 Web Serial（請改用 Chrome / Edge）',
   'app.languageAria': '切換顯示語言',
+  'app.switchToLight': '切換為淺色主題',
+  'app.switchToDark': '切換為深色主題',
 
   // Connection Bar
   'conn.sectionTitle': '連線與機型設定',
@@ -388,6 +390,8 @@ export const zhCN: TranslationDictionary = {
   'app.webSerialOk': 'Web Serial 可用',
   'app.webSerialUnsupported': '不支持 Web Serial（请改用 Chrome / Edge）',
   'app.languageAria': '切换显示语言',
+  'app.switchToLight': '切换为浅色主题',
+  'app.switchToDark': '切换为深色主题',
 
   // Connection Bar
   'conn.sectionTitle': '连接与机型设置',
@@ -753,6 +757,8 @@ export const en: TranslationDictionary = {
   'app.webSerialOk': 'Web Serial Ready',
   'app.webSerialUnsupported': 'Web Serial Unsupported (Use Chrome / Edge)',
   'app.languageAria': 'Switch language',
+  'app.switchToLight': 'Switch to light theme',
+  'app.switchToDark': 'Switch to dark theme',
 
   // Connection Bar
   'conn.sectionTitle': 'Connection & Controller Setup',

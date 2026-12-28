@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Download,
   Globe,
+  Moon,
   Play,
   Plug,
   PlugZap,
@@ -16,6 +17,7 @@ import {
   Share,
   ShieldCheck,
   Square,
+  Sun,
   Terminal,
   Trash2,
   Wand2,
@@ -174,7 +176,31 @@ export default function App() {
   const serialSupported = isWebSerialSupported();
   const pwaStatus = usePwaStatus();
   const { locale, setLocale, t } = useI18n();
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('sunstar-theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [initialPrefs] = useState<SavedPreferences>(() => loadSavedPreferences());
+
+  useEffect(() => {
+    if (theme === 'light') {
+      document.documentElement.dataset.theme = 'light';
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    try {
+      localStorage.setItem('sunstar-theme', theme);
+    } catch {
+      // ignore storage failures in private browsing
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'light' ? '#f1f5f9' : '#0f172a');
+    }
+  }, [theme]);
 
   // Connection state
   const [mode, setMode] = useState<ControllerMode>(initialPrefs.mode);
@@ -1160,6 +1186,25 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Theme toggle */}
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title={
+                theme === 'dark' ? t('app.switchToLight') : t('app.switchToDark')
+              }
+              aria-label={
+                theme === 'dark' ? t('app.switchToLight') : t('app.switchToDark')
+              }
+              className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-amber-400 transition cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" />
+              ) : (
+                <Moon className="w-4 h-4 text-sky-400" />
+              )}
+            </button>
+
             {/* Language switcher */}
             <div
               role="group"
@@ -1355,11 +1400,11 @@ export default function App() {
               <label className="block text-xs text-slate-400 mb-1">
                 {t('conn.modelAndWizardLabel')}
               </label>
-              <div className="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+              <div className="inline-flex items-center h-8 rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => handleModeChange('dual')}
-                  className={`inline-flex items-center h-8 px-3 rounded-md font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
                     mode === 'dual'
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -1370,7 +1415,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleModeChange('single')}
-                  className={`inline-flex items-center h-8 px-3 rounded-md font-medium transition cursor-pointer ${
+                  className={`inline-flex items-center h-full px-3 rounded-md font-medium transition cursor-pointer ${
                     mode === 'single'
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
