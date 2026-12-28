@@ -1988,13 +1988,8 @@ export default function App() {
 
         {/* Collapsible Raw RS-485 Console (collapsed by default) */}
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              aria-expanded={consoleExpanded}
-              onClick={() => setConsoleExpanded((v) => !v)}
-              className="flex flex-1 min-w-0 items-center gap-2 text-left cursor-pointer group"
-            >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
               <Terminal className="w-5 h-5 text-sky-400 shrink-0" />
               <h2 className="text-base font-semibold text-white shrink-0">
                 {t('debug.consoleTitle')}
@@ -2009,7 +2004,26 @@ export default function App() {
                   {logs[logs.length - 1].message}
                 </span>
               )}
-              <span className="ml-auto inline-flex items-center gap-1 text-xs text-slate-400 group-hover:text-white shrink-0">
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {logs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLogs([])}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {t('debug.clearLogs')}
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-expanded={consoleExpanded}
+                onClick={() => setConsoleExpanded((v) => !v)}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
+              >
                 {consoleExpanded ? (
                   <>
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -2021,19 +2035,8 @@ export default function App() {
                     {t('debug.consoleExpand')}
                   </>
                 )}
-              </span>
-            </button>
-
-            {logs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setLogs([])}
-                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 cursor-pointer shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {t('debug.clearLogs')}
               </button>
-            )}
+            </div>
           </div>
 
           {consoleExpanded && (
