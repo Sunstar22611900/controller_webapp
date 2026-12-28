@@ -4,17 +4,20 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Download,
   Play,
   Plug,
   PlugZap,
   RefreshCw,
   Send,
   Share,
+  ShieldCheck,
   Sliders,
   Square,
   Terminal,
   Trash2,
   Wand2,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import CsvExportModal, {
@@ -25,6 +28,7 @@ import DualRangeSlider from './components/DualRangeSlider';
 import ParameterPanel, { type ParameterBatchItem } from './components/ParameterPanel';
 import QuickSetupWizardModal from './components/QuickSetupWizardModal';
 import Sparkline from './components/Sparkline';
+import { usePwaStatus } from './pwa/usePwaStatus';
 import {
   isWebSerialSupported,
   type ModbusLogEntry,
@@ -167,6 +171,7 @@ function orderBatchItemsSafely(
 
 export default function App() {
   const serialSupported = isWebSerialSupported();
+  const pwaStatus = usePwaStatus();
   const [initialPrefs] = useState<SavedPreferences>(() => loadSavedPreferences());
 
   // Connection state
@@ -969,12 +974,45 @@ export default function App() {
                 SUNSTAR Modbus RTU WebApp
               </h1>
               <p className="text-xs text-slate-400">
-                階段三：即時監控、快速設定精靈、靜態曲線與完整調校
+                即時監控、快速設定精靈、靜態曲線與離線調校
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {pwaStatus.canInstall && !pwaStatus.isStandalone && (
+              <button
+                type="button"
+                onClick={() => void pwaStatus.promptInstall()}
+                title="安裝至電腦或平板桌面，無網路工廠環境可直接開啟"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-medium transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                安裝離線版
+              </button>
+            )}
+
+            {pwaStatus.needRefresh && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    connected &&
+                    !window.confirm(
+                      '更新版本將重新載入頁面並中斷目前序列埠連線，是否立即更新？'
+                    )
+                  ) {
+                    return;
+                  }
+                  pwaStatus.applyUpdate();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-medium transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                有新版本 · 更新
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setWizardOpen(true)}
@@ -1009,6 +1047,24 @@ export default function App() {
                 單控制器 (SY-DPCA-*-1)
               </button>
             </div>
+
+            {!pwaStatus.isOnline ? (
+              <span
+                title="目前處於無網路狀態，本機離線快取與 Web Serial 序列埠調校仍可正常運作"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30"
+              >
+                <WifiOff className="w-3.5 h-3.5" />
+                離線模式
+              </span>
+            ) : pwaStatus.offlineReady ? (
+              <span
+                title="已快取完整應用程式檔案，斷網後仍可從桌面或瀏覽器開啟使用"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800/90 text-emerald-300 border border-slate-700"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                離線快取就緒
+              </span>
+            ) : null}
 
             {/* Web Serial support badge */}
             {serialSupported ? (
