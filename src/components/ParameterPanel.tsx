@@ -1,13 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileDown,
+  FileUp,
   RotateCcw,
   Save,
   Sliders,
   Upload,
 } from 'lucide-react';
+import {
+  buildControllerProfile,
+  downloadProfileJson,
+  parseProfileJson,
+} from '../modbus/profile';
 import {
   type ControllerMode,
   getPhysicalRangeLabel,
@@ -24,6 +31,7 @@ export interface ParameterBatchItem {
 
 interface ParameterPanelProps {
   mode: ControllerMode;
+  slaveId: number;
   connected: boolean;
   deviceValues: Record<number, number>;
   isReadingAll: boolean;
@@ -31,6 +39,10 @@ interface ParameterPanelProps {
   isWritingBatch: boolean;
   lastSyncedAt: string | null;
   feedback: string | null;
+  liveSliderWrite: boolean;
+  onToggleLiveSliderWrite: (enabled: boolean) => void;
+  onProfileFeedback: (message: string) => void;
+  onProfileError: (message: string) => void;
   onReadAll: () => Promise<void>;
   onWriteRegister: (def: RegisterDefinition, rawValue: number) => Promise<void>;
   onWriteBatch: (items: ParameterBatchItem[]) => Promise<void>;
@@ -41,6 +53,19 @@ interface ParsedDraft {
   raw: number | null;
   error: string | null;
 }
+
+interface CurrentPair {
+  minAddr: number;
+  maxAddr: number;
+}
+
+const CURRENT_PAIRS_BY_MODE: Record<ControllerMode, readonly CurrentPair[]> = {
+  dual: [
+    { minAddr: 0x0011, maxAddr: 0x0010 },
+    { minAddr: 0x001b, maxAddr: 0x001a },
+  ],
+  single: [{ minAddr: 0x0009, maxAddr: 0x0008 }],
+};
 
 function formatAddrHex(addr: number): string {
   return `${addr.toString(16).toUpperCase().padStart(4, '0')}H`;
@@ -75,19 +100,43 @@ function parseDraftValue(
     return { raw: num, error: null };
   }
 
-  const raw = physicalStringToRaw(def, draft);
-  if (raw === null) {
+  const trimmed = draft.trim();
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
     return { raw: null, error: '請輸入有效數值' };
   }
 
-  if (
-    (def.min !== undefined && raw < def.min) ||
-    (def.max !== undefined && raw > def.max)
-  ) {
-    const rangeLabel = getPhysicalRangeLabel(def);
+  const scale = def.scale ?? 1;
+  const raw = Math.round(num / scale);
+  const isStepAligned = Math.abs(num - raw * scale) <= 1e-6;
+  const outOfRange =
+    (def.min !== undefined && (raw < def.min || num < def.min * scale - 1e-6)) ||
+    (def.max !== undefined && (raw > def.max || num > def.max * scale + 1e-6));
+
+  const stepVal = def.step ?? scale;
+  const stepLabel = def.unit ? `${stepVal} ${def.unit}` : String(stepVal);
+  const rangeLabel = getPhysicalRangeLabel(def);
+
+  if (outOfRange && !isStepAligned) {
+    return {
+      raw: null,
+      error: rangeLabel
+        ? `允許範圍 ${rangeLabel}，且步進單位為 ${stepLabel}`
+        : `數值超出範圍，且步進單位為 ${stepLabel}`,
+    };
+  }
+
+  if (outOfRange) {
     return {
       raw: null,
       error: rangeLabel ? `允許範圍 ${rangeLabel}` : '數值超出範圍',
+    };
+  }
+
+  if (!isStepAligned) {
+    return {
+      raw: null,
+      error: `步進單位為 ${stepLabel}，請輸入有效數值`,
     };
   }
 
@@ -99,10 +148,12 @@ interface ParameterRowProps {
   draft: string;
   deviceRaw: number | undefined;
   parsed: ParsedDraft;
+  crossError: string | null;
   connected: boolean;
   busy: boolean;
   isWritingThis: boolean;
   onChangeDraft: (addr: number, value: string) => void;
+  onSliderMove: (def: RegisterDefinition, value: string) => void;
   onWriteSingle: (def: RegisterDefinition, rawValue: number) => void;
 }
 
@@ -111,20 +162,22 @@ function ParameterRow({
   draft,
   deviceRaw,
   parsed,
+  crossError,
   connected,
   busy,
   isWritingThis,
   onChangeDraft,
+  onSliderMove,
   onWriteSingle,
 }: ParameterRowProps) {
+  const effectiveError = parsed.error ?? crossError;
   const isDirty =
-    deviceRaw !== undefined &&
     parsed.raw !== null &&
-    parsed.error === null &&
-    parsed.raw !== deviceRaw;
+    effectiveError === null &&
+    (deviceRaw === undefined || parsed.raw !== deviceRaw);
 
   const canWrite =
-    connected && !busy && parsed.raw !== null && parsed.error === null;
+    connected && !busy && parsed.raw !== null && effectiveError === null;
 
   const rangeLabel = getPhysicalRangeLabel(def);
   const currentOptionMissing =
@@ -140,7 +193,7 @@ function ParameterRow({
   return (
     <div
       className={`rounded-lg border p-3 transition ${
-        parsed.error
+        effectiveError
           ? 'bg-rose-500/5 border-rose-500/40'
           : isDirty
           ? 'bg-amber-500/5 border-amber-500/35'
@@ -161,11 +214,11 @@ function ParameterRow({
             )}
             {isDirty && (
               <span
-                title="已修改尚未寫入"
+                title={deviceRaw === undefined ? '待寫入設定' : '已修改尚未寫入'}
                 className="inline-flex items-center gap-1 text-[11px] text-amber-400"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                未儲存
+                {deviceRaw === undefined ? '待寫入' : '未儲存'}
               </span>
             )}
           </div>
@@ -211,7 +264,7 @@ function ParameterRow({
                 max={def.max ?? 100}
                 step={def.step ?? 1}
                 value={sliderValue}
-                onChange={(e) => onChangeDraft(def.addr, e.target.value)}
+                onChange={(e) => onSliderMove(def, e.target.value)}
                 className="w-24 sm:w-32 accent-sky-500 cursor-pointer"
               />
               <div className="flex items-center">
@@ -271,12 +324,14 @@ function ParameterRow({
         </div>
       </div>
 
-      {(parsed.error || (!def.options && rangeLabel)) && (
-        <div className="mt-1.5 flex items-center justify-between text-[11px]">
+      {(effectiveError || (!def.options && rangeLabel)) && (
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-slate-500">
             {!def.options && rangeLabel ? `範圍：${rangeLabel}` : ''}
           </span>
-          {parsed.error && <span className="text-rose-400 font-medium">{parsed.error}</span>}
+          {effectiveError && (
+            <span className="text-rose-400 font-medium">{effectiveError}</span>
+          )}
         </div>
       )}
     </div>
@@ -285,6 +340,7 @@ function ParameterRow({
 
 export default function ParameterPanel({
   mode,
+  slaveId,
   connected,
   deviceValues,
   isReadingAll,
@@ -292,6 +348,10 @@ export default function ParameterPanel({
   isWritingBatch,
   lastSyncedAt,
   feedback,
+  liveSliderWrite,
+  onToggleLiveSliderWrite,
+  onProfileFeedback,
+  onProfileError,
   onReadAll,
   onWriteRegister,
   onWriteBatch,
@@ -302,6 +362,23 @@ export default function ParameterPanel({
   const prevModeRef = useRef<ControllerMode>(mode);
   const prevSyncedAtRef = useRef<string | null>(lastSyncedAt);
   const prevDeviceValuesRef = useRef<Record<number, number>>(deviceValues);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveSliderTimersRef = useRef<Record<number, number>>({});
+
+  const clearLiveSliderTimers = () => {
+    for (const timerId of Object.values(liveSliderTimersRef.current)) {
+      window.clearTimeout(timerId);
+    }
+    liveSliderTimersRef.current = {};
+  };
+
+  useEffect(() => clearLiveSliderTimers, []);
+
+  useEffect(() => {
+    if (!connected || !liveSliderWrite) {
+      clearLiveSliderTimers();
+    }
+  }, [connected, liveSliderWrite, mode]);
 
   const registers = useMemo(() => getRegisters(mode), [mode]);
 
@@ -309,7 +386,9 @@ export default function ParameterPanel({
   useEffect(() => {
     const modeChanged = prevModeRef.current !== mode;
     const syncedChanged = prevSyncedAtRef.current !== lastSyncedAt;
-    const valuesEmpty = Object.keys(deviceValues).length === 0;
+    const valuesEmpty =
+      Object.keys(deviceValues).length === 0 &&
+      Object.keys(prevDeviceValuesRef.current).length > 0;
 
     if (modeChanged || syncedChanged || valuesEmpty) {
       const nextDrafts: Record<number, string> = {};
@@ -360,23 +439,59 @@ export default function ParameterPanel({
     return map;
   }, [editableRegisters, drafts]);
 
+  const crossErrors = useMemo(() => {
+    const errors: Record<number, string> = {};
+    const resolveRaw = (addr: number): number | null => {
+      const draftStr = (drafts[addr] ?? '').trim();
+      if (draftStr !== '') {
+        return parsedMap[addr]?.raw ?? null;
+      }
+      return deviceValues[addr] ?? null;
+    };
+
+    for (const pair of CURRENT_PAIRS_BY_MODE[mode]) {
+      const minRaw = resolveRaw(pair.minAddr);
+      const maxRaw = resolveRaw(pair.maxAddr);
+      if (minRaw !== null && maxRaw !== null && maxRaw - minRaw < 10) {
+        const maxAllowedMin = ((maxRaw - 10) / 100).toFixed(2);
+        const minAllowedMax = ((minRaw + 10) / 100).toFixed(2);
+        errors[pair.minAddr] = `最小電流須至少比最大電流小 0.10 A（目前上限 ${maxAllowedMin} A）`;
+        errors[pair.maxAddr] = `最大電流須至少比最小電流大 0.10 A（目前下限 ${minAllowedMax} A）`;
+      }
+    }
+    return errors;
+  }, [mode, drafts, parsedMap, deviceValues]);
+
   const dirtyItems = useMemo<ParameterBatchItem[]>(() => {
     const items: ParameterBatchItem[] = [];
     for (const def of editableRegisters) {
       const deviceRaw = deviceValues[def.addr];
       const parsed = parsedMap[def.addr];
+      const crossError = crossErrors[def.addr];
       if (
-        deviceRaw !== undefined &&
         parsed &&
         parsed.raw !== null &&
         parsed.error === null &&
-        parsed.raw !== deviceRaw
+        !crossError &&
+        (deviceRaw === undefined || parsed.raw !== deviceRaw)
       ) {
         items.push({ def, rawValue: parsed.raw });
       }
     }
     return items;
-  }, [editableRegisters, deviceValues, parsedMap]);
+  }, [editableRegisters, deviceValues, parsedMap, crossErrors]);
+
+  const hasAnyError = useMemo(
+    () =>
+      Object.keys(crossErrors).length > 0 ||
+      Object.values(parsedMap).some((p) => p.error !== null),
+    [crossErrors, parsedMap]
+  );
+
+  const hasSyncedValues = useMemo(
+    () => editableRegisters.some((def) => deviceValues[def.addr] !== undefined),
+    [editableRegisters, deviceValues]
+  );
 
   const busy = isReadingAll || isWritingBatch || writingAddr !== null;
 
@@ -384,7 +499,28 @@ export default function ParameterPanel({
     setDrafts((prev) => ({ ...prev, [addr]: value }));
   };
 
+  const handleSliderMove = (def: RegisterDefinition, value: string) => {
+    handleChangeDraft(def.addr, value);
+    if (!liveSliderWrite || !connected) return;
+
+    const raw = physicalStringToRaw(def, value);
+    if (raw === null) return;
+    if (def.min !== undefined && raw < def.min) return;
+    if (def.max !== undefined && raw > def.max) return;
+
+    const existingTimer = liveSliderTimersRef.current[def.addr];
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+
+    liveSliderTimersRef.current[def.addr] = window.setTimeout(() => {
+      delete liveSliderTimersRef.current[def.addr];
+      void onWriteRegister(def, raw);
+    }, 150);
+  };
+
   const handleDiscardChanges = () => {
+    clearLiveSliderTimers();
     const resetDrafts: Record<number, string> = {};
     for (const def of registers) {
       const raw = deviceValues[def.addr];
@@ -395,6 +531,47 @@ export default function ParameterPanel({
     setDrafts(resetDrafts);
   };
 
+  const handleExportProfile = () => {
+    const profile = buildControllerProfile(mode, deviceValues, slaveId);
+    const count = Object.keys(profile.registers).length;
+    if (count === 0) {
+      onProfileError('請先讀取設備參數後再匯出 JSON 設定檔');
+      return;
+    }
+    downloadProfileJson(profile);
+    onProfileFeedback(`已匯出 ${count} 項控制器參數設定檔`);
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const result = parseProfileJson(text, mode);
+      clearLiveSliderTimers();
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const def of editableRegisters) {
+          const raw = result.values[def.addr];
+          if (raw !== undefined) {
+            next[def.addr] = formatDraftFromRaw(def, raw);
+          }
+        }
+        return next;
+      });
+      const skippedNotice =
+        result.skipped > 0 ? `（略過 ${result.skipped} 項無效或唯讀欄位）` : '';
+      onProfileFeedback(
+        `已匯入 ${result.count} 項參數至草稿${skippedNotice}，請檢視後點擊「寫入變更」套用至控制器`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onProfileError(`匯入 JSON 失敗：${msg}`);
+    }
+  };
+
   const renderRows = (list: RegisterDefinition[]) =>
     list.map((def) => (
       <ParameterRow
@@ -403,10 +580,12 @@ export default function ParameterPanel({
         draft={drafts[def.addr] ?? ''}
         deviceRaw={deviceValues[def.addr]}
         parsed={parsedMap[def.addr] ?? { raw: null, error: null }}
+        crossError={crossErrors[def.addr] ?? null}
         connected={connected}
         busy={busy}
         isWritingThis={writingAddr === def.addr}
         onChangeDraft={handleChangeDraft}
+        onSliderMove={handleSliderMove}
         onWriteSingle={(targetDef, rawValue) => void onWriteRegister(targetDef, rawValue)}
       />
     ));
@@ -436,7 +615,7 @@ export default function ParameterPanel({
               <p className="text-xs text-slate-400">
                 {lastSyncedAt
                   ? `已同步控制器參數（最後讀取：${lastSyncedAt}）`
-                  : '請先點擊「讀取全部參數」以載入目前控制器設定值'}
+                  : '請先點擊「讀取全部參數」以載入目前控制器設定值，或匯入 JSON 設定檔'}
               </p>
             </div>
           </div>
@@ -454,7 +633,7 @@ export default function ParameterPanel({
 
             <button
               type="button"
-              disabled={!connected || busy || dirtyItems.length === 0}
+              disabled={!connected || busy || dirtyItems.length === 0 || hasAnyError}
               onClick={() => void onWriteBatch(dirtyItems)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium transition cursor-pointer disabled:cursor-not-allowed"
             >
@@ -464,13 +643,43 @@ export default function ParameterPanel({
 
             <button
               type="button"
-              disabled={busy || dirtyItems.length === 0}
+              disabled={busy || (dirtyItems.length === 0 && !hasAnyError)}
               onClick={handleDiscardChanges}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
             >
               <RotateCcw className="w-4 h-4" />
               放棄變更
             </button>
+
+            <div className="h-6 w-px bg-slate-800 hidden sm:block" />
+
+            <button
+              type="button"
+              disabled={!hasSyncedValues || busy}
+              title={hasSyncedValues ? '將目前已讀取之參數匯出為 JSON 設定檔' : '請先讀取設備參數'}
+              onClick={handleExportProfile}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
+            >
+              <FileDown className="w-4 h-4" />
+              匯出 JSON
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-sm transition cursor-pointer disabled:cursor-not-allowed"
+            >
+              <FileUp className="w-4 h-4" />
+              匯入 JSON
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
           </div>
         </div>
 
@@ -484,13 +693,24 @@ export default function ParameterPanel({
 
       {/* System / Communication Card */}
       <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">
             {mode === 'dual' ? '系統與通訊設定' : '系統與控制設定'}
           </h3>
-          <span className="text-xs text-slate-400">
-            透過 RS485 變更之參數會直接儲存至控制器
-          </span>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={liveSliderWrite}
+                onChange={(e) => onToggleLiveSliderWrite(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
+              />
+              <span>485 滑桿即時寫入 (150ms)</span>
+            </label>
+            <span className="text-xs text-slate-400">
+              透過 RS485 變更之參數會直接儲存至控制器
+            </span>
+          </div>
         </div>
 
         <div className="grid gap-2.5 md:grid-cols-2">{renderRows(systemRegs)}</div>

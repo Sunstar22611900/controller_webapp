@@ -23,9 +23,11 @@ import {
 } from './modbus/modbusRtuClient';
 import {
   BAUD_RATES,
+  type ChannelSignalSource,
   type ControllerMode,
   DUAL_STATUS_MAP,
   formatRegisterValue,
+  getChannelSignalSource,
   getRegisterDefinition,
   type MonitorSnapshot,
   parseMonitorRegisters,
@@ -35,6 +37,60 @@ import {
 } from './modbus/registers';
 
 const MAX_LOGS = 200;
+const PREFS_STORAGE_KEY = 'sunstar-modbus-webapp:prefs:v1';
+const VALID_POLL_INTERVALS = [250, 500, 1000, 2000] as const;
+
+interface SavedPreferences {
+  mode: ControllerMode;
+  baudRate: number;
+  slaveId: number;
+  pollIntervalMs: number;
+  liveSliderWrite: boolean;
+}
+
+const DEFAULT_PREFERENCES: SavedPreferences = {
+  mode: 'dual',
+  baudRate: 19200,
+  slaveId: 1,
+  pollIntervalMs: 500,
+  liveSliderWrite: false,
+};
+
+function loadSavedPreferences(): SavedPreferences {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const mode: ControllerMode =
+      parsed.mode === 'single' || parsed.mode === 'dual'
+        ? parsed.mode
+        : DEFAULT_PREFERENCES.mode;
+    const baudRate =
+      typeof parsed.baudRate === 'number' &&
+      (BAUD_RATES as readonly number[]).includes(parsed.baudRate)
+        ? parsed.baudRate
+        : DEFAULT_PREFERENCES.baudRate;
+    const slaveId =
+      typeof parsed.slaveId === 'number' &&
+      Number.isInteger(parsed.slaveId) &&
+      parsed.slaveId >= 1 &&
+      parsed.slaveId <= 247
+        ? parsed.slaveId
+        : DEFAULT_PREFERENCES.slaveId;
+    const pollIntervalMs =
+      typeof parsed.pollIntervalMs === 'number' &&
+      (VALID_POLL_INTERVALS as readonly number[]).includes(parsed.pollIntervalMs)
+        ? parsed.pollIntervalMs
+        : DEFAULT_PREFERENCES.pollIntervalMs;
+    const liveSliderWrite =
+      typeof parsed.liveSliderWrite === 'boolean'
+        ? parsed.liveSliderWrite
+        : DEFAULT_PREFERENCES.liveSliderWrite;
+    return { mode, baudRate, slaveId, pollIntervalMs, liveSliderWrite };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
 
 function formatTimeWithMs(): string {
   const now = new Date();
@@ -55,18 +111,19 @@ function confirmFactoryReset(mode: ControllerMode): boolean {
 
 export default function App() {
   const serialSupported = isWebSerialSupported();
+  const [initialPrefs] = useState<SavedPreferences>(() => loadSavedPreferences());
 
   // Connection state
-  const [mode, setMode] = useState<ControllerMode>('dual');
-  const [baudRate, setBaudRate] = useState<number>(19200);
-  const [slaveId, setSlaveId] = useState<number>(1);
+  const [mode, setMode] = useState<ControllerMode>(initialPrefs.mode);
+  const [baudRate, setBaudRate] = useState<number>(initialPrefs.baudRate);
+  const [slaveId, setSlaveId] = useState<number>(initialPrefs.slaveId);
   const [connected, setConnected] = useState<boolean>(false);
   const [portLabel, setPortLabel] = useState<string>('未連線');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   // Polling state
   const [polling, setPolling] = useState<boolean>(false);
-  const [pollIntervalMs, setPollIntervalMs] = useState<number>(500);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(initialPrefs.pollIntervalMs);
   const [monitor, setMonitor] = useState<MonitorSnapshot | null>(null);
   const [stats, setStats] = useState({ ok: 0, err: 0, lastLatencyMs: 0 });
 
@@ -78,6 +135,12 @@ export default function App() {
   const [isWritingBatch, setIsWritingBatch] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [paramFeedback, setParamFeedback] = useState<string | null>(null);
+  const [liveSliderWrite, setLiveSliderWrite] = useState<boolean>(
+    initialPrefs.liveSliderWrite
+  );
+  const [monitorSliderValues, setMonitorSliderValues] = useState<Record<number, number>>(
+    {}
+  );
 
   // Manual 0x03 Read state
   const [readStartHex, setReadStartHex] = useState<string>('0000');
@@ -86,7 +149,9 @@ export default function App() {
 
   // Manual 0x06 Write state
   const [selectedPresetIdx, setSelectedPresetIdx] = useState<string>('');
-  const [writeAddrHex, setWriteAddrHex] = useState<string>('0009');
+  const [writeAddrHex, setWriteAddrHex] = useState<string>(
+    initialPrefs.mode === 'dual' ? '0009' : '0006'
+  );
   const [writeValue, setWriteValue] = useState<string>('0');
   const [writeFeedback, setWriteFeedback] = useState<string | null>(null);
 
@@ -95,6 +160,14 @@ export default function App() {
 
   const clientRef = useRef<WebSerialModbusClient | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const monitorSliderTimersRef = useRef<Record<number, number>>({});
+
+  const clearMonitorSliderTimers = useCallback(() => {
+    for (const timerId of Object.values(monitorSliderTimersRef.current)) {
+      window.clearTimeout(timerId);
+    }
+    monitorSliderTimersRef.current = {};
+  }, []);
 
   const appendLog = useCallback((entry: ModbusLogEntry) => {
     setLogs((prev) => {
@@ -115,21 +188,61 @@ export default function App() {
     setPolling(false);
   }, []);
 
+  // Persist connection and tuning preferences
+  useEffect(() => {
+    try {
+      const prefs: SavedPreferences = {
+        mode,
+        baudRate,
+        slaveId,
+        pollIntervalMs,
+        liveSliderWrite,
+      };
+      window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage errors (e.g. quota or private browsing)
+    }
+  }, [mode, baudRate, slaveId, pollIntervalMs, liveSliderWrite]);
+
+  // Sync monitor slider values when deviceValues updates
+  useEffect(() => {
+    setMonitorSliderValues((prev) => {
+      const next: Record<number, number> = { ...prev };
+      for (const addr of [0x0006, 0x0009, 0x000a]) {
+        if (deviceValues[addr] !== undefined) {
+          next[addr] = deviceValues[addr];
+        } else {
+          delete next[addr];
+        }
+      }
+      return next;
+    });
+  }, [deviceValues]);
+
+  useEffect(() => {
+    if (!connected || !liveSliderWrite) {
+      clearMonitorSliderTimers();
+    }
+  }, [connected, liveSliderWrite, clearMonitorSliderTimers]);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       stopPolling();
+      clearMonitorSliderTimers();
       void clientRef.current?.disconnect();
     };
-  }, [stopPolling]);
+  }, [stopPolling, clearMonitorSliderTimers]);
 
   const handleModeChange = (nextMode: ControllerMode) => {
+    clearMonitorSliderTimers();
     setMode(nextMode);
     setSelectedPresetIdx('');
     setWriteAddrHex(nextMode === 'dual' ? '0009' : '0006');
     setWriteValue('0');
     setWriteFeedback(null);
     setDeviceValues({});
+    setMonitorSliderValues({});
     setLastSyncedAt(null);
     setParamFeedback(null);
   };
@@ -143,6 +256,7 @@ export default function App() {
       await client.connect({ baudRate });
       setConnected(true);
       setPortLabel(client.getPortLabel());
+      await handleReadAllParams();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Ignore user cancelling the browser port picker
@@ -154,11 +268,13 @@ export default function App() {
 
   const handleDisconnect = async () => {
     stopPolling();
+    clearMonitorSliderTimers();
     setErrorBanner(null);
     await clientRef.current?.disconnect();
     setConnected(false);
     setPortLabel('未連線');
     setDeviceValues({});
+    setMonitorSliderValues({});
     setLastSyncedAt(null);
     setParamFeedback(null);
   };
@@ -268,6 +384,9 @@ export default function App() {
 
     try {
       await client.writeSingleRegister(slaveId, addr, val, 1500);
+      if (def && !def.isFactoryReset) {
+        setDeviceValues((prev) => ({ ...prev, [addr]: val }));
+      }
       setWriteFeedback(
         `成功寫入 0x${addr.toString(16).toUpperCase().padStart(4, '0')} = ${val}`
       );
@@ -387,6 +506,22 @@ export default function App() {
     }
   };
 
+  const handleMonitorSliderChange = (controlAddr: number, nextValue: number) => {
+    setMonitorSliderValues((prev) => ({ ...prev, [controlAddr]: nextValue }));
+    if (!liveSliderWrite || !connected) return;
+    const def = getRegisterDefinition(mode, controlAddr);
+    if (!def) return;
+
+    const existing = monitorSliderTimersRef.current[controlAddr];
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    monitorSliderTimersRef.current[controlAddr] = window.setTimeout(() => {
+      delete monitorSliderTimersRef.current[controlAddr];
+      void handleWriteParam(def, nextValue);
+    }, 150);
+  };
+
   const presets = QUICK_WRITE_PRESETS_BY_MODE[mode];
   const validRangeLabel = mode === 'dual' ? '0000H ~ 0027H' : '0000H ~ 000DH';
   const parsedWriteAddr =
@@ -404,6 +539,71 @@ export default function App() {
     monitor?.statusB !== undefined
       ? statusMap[monitor.statusB] ?? { label: `未知 (${monitor.statusB})`, isError: true }
       : null;
+
+  const sourceA = getChannelSignalSource(mode, 'A', deviceValues);
+  const sourceB =
+    mode === 'dual' ? getChannelSignalSource(mode, 'B', deviceValues) : null;
+
+  const renderMonitorSignalFooter = (source: ChannelSignalSource) => {
+    if (source.kind === 'unknown') {
+      return (
+        <div className="mt-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-500">
+          尚未同步信號來源
+        </div>
+      );
+    }
+
+    if (source.kind === 'rs485' && liveSliderWrite) {
+      const currentVal =
+        monitorSliderValues[source.controlAddr] ??
+        deviceValues[source.controlAddr] ??
+        0;
+      return (
+        <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-sky-300 font-medium">{source.label}</span>
+            <span className="font-mono text-sky-400 font-semibold">{currentVal}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={currentVal}
+            disabled={!connected}
+            onChange={(e) =>
+              handleMonitorSliderChange(source.controlAddr, Number(e.target.value))
+            }
+            className="w-full accent-sky-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          />
+        </div>
+      );
+    }
+
+    if (source.kind === 'rs485') {
+      return (
+        <div className="mt-2 pt-2 border-t border-slate-800/80">
+          <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-[11px] text-sky-300">
+            {source.label}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-2 pt-2 border-t border-slate-800/80">
+        <span
+          className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] ${
+            source.kind === 'none'
+              ? 'bg-slate-800/80 border-slate-700 text-slate-400'
+              : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300'
+          }`}
+        >
+          {source.label}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
@@ -575,6 +775,16 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={liveSliderWrite}
+                  onChange={(e) => setLiveSliderWrite(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 accent-sky-500 cursor-pointer"
+                />
+                <span>485 滑桿即時控制</span>
+              </label>
+
               <button
                 type="button"
                 disabled={!connected}
@@ -644,6 +854,7 @@ export default function App() {
                     {monitor ? monitor.signalAPercent.toFixed(1) : '----'}
                     <span className="text-sm font-normal text-slate-400 ml-1">%</span>
                   </div>
+                  {renderMonitorSignalFooter(sourceA)}
                 </div>
               </div>
             </div>
@@ -683,6 +894,7 @@ export default function App() {
                         : '----'}
                       <span className="text-sm font-normal text-slate-400 ml-1">%</span>
                     </div>
+                    {sourceB && renderMonitorSignalFooter(sourceB)}
                   </div>
                 </div>
               </div>
@@ -735,6 +947,7 @@ export default function App() {
         {activeTab === 'params' ? (
           <ParameterPanel
             mode={mode}
+            slaveId={slaveId}
             connected={connected}
             deviceValues={deviceValues}
             isReadingAll={isReadingAll}
@@ -742,6 +955,13 @@ export default function App() {
             isWritingBatch={isWritingBatch}
             lastSyncedAt={lastSyncedAt}
             feedback={paramFeedback}
+            liveSliderWrite={liveSliderWrite}
+            onToggleLiveSliderWrite={setLiveSliderWrite}
+            onProfileFeedback={(msg) => {
+              setErrorBanner(null);
+              setParamFeedback(msg);
+            }}
+            onProfileError={(msg) => setErrorBanner(msg)}
             onReadAll={handleReadAllParams}
             onWriteRegister={handleWriteParam}
             onWriteBatch={handleWriteBatchParams}

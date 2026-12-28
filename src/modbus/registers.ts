@@ -658,6 +658,105 @@ export function getPhysicalRangeLabel(def: RegisterDefinition): string | null {
   return `${minStr} ~ ${maxStr}${unitSuffix}`;
 }
 
+export type ChannelSignalSource =
+  | { kind: 'unknown' }
+  | { kind: 'rs485'; controlAddr: number; label: string }
+  | { kind: 'analog'; label: string }
+  | { kind: 'panel'; label: string }
+  | { kind: 'none'; label: string };
+
+function analogTypeLabel(raw: number | undefined): string {
+  switch (raw) {
+    case 0:
+      return '0~10V';
+    case 1:
+      return '0~5V';
+    case 2:
+      return '4~20mA';
+    default:
+      return '未知';
+  }
+}
+
+export function getChannelSignalSource(
+  mode: ControllerMode,
+  channel: 'A' | 'B',
+  deviceValues: Record<number, number>
+): ChannelSignalSource {
+  if (mode === 'dual') {
+    if (channel === 'A') {
+      const sel = deviceValues[0x000e];
+      if (sel === undefined) return { kind: 'unknown' };
+      if (sel === 0) {
+        return {
+          kind: 'analog',
+          label: `第1組控制信號：${analogTypeLabel(deviceValues[0x0006])}`,
+        };
+      }
+      if (sel === 1) {
+        return {
+          kind: 'rs485',
+          controlAddr: 0x0009,
+          label: '485 控制信號(1) · 0009H',
+        };
+      }
+      return { kind: 'unknown' };
+    }
+
+    const sel = deviceValues[0x0018];
+    if (sel === undefined) return { kind: 'unknown' };
+    switch (sel) {
+      case 0:
+        return { kind: 'none', label: '目前來源：無輸出' };
+      case 1:
+        return {
+          kind: 'analog',
+          label: `第1組控制信號：${analogTypeLabel(deviceValues[0x0006])}`,
+        };
+      case 2:
+        return {
+          kind: 'analog',
+          label: `第2組控制信號：${analogTypeLabel(deviceValues[0x0007])}`,
+        };
+      case 3:
+        return {
+          kind: 'rs485',
+          controlAddr: 0x0009,
+          label: '485 控制信號(1) · 0009H',
+        };
+      case 4:
+        return {
+          kind: 'rs485',
+          controlAddr: 0x000a,
+          label: '485 控制信號(2) · 000AH',
+        };
+      default:
+        return { kind: 'unknown' };
+    }
+  }
+
+  const sel = deviceValues[0x0003];
+  if (sel === undefined) return { kind: 'unknown' };
+  switch (sel) {
+    case 0:
+      return { kind: 'analog', label: '控制信號：0~10V' };
+    case 1:
+      return { kind: 'analog', label: '控制信號：0~5V' };
+    case 2:
+      return { kind: 'analog', label: '控制信號：4~20mA' };
+    case 3:
+      return {
+        kind: 'rs485',
+        controlAddr: 0x0006,
+        label: '485 控制信號 · 0006H',
+      };
+    case 4:
+      return { kind: 'panel', label: '控制信號：面板按鈕' };
+    default:
+      return { kind: 'unknown' };
+  }
+}
+
 export interface MonitorSnapshot {
   currentAMa: number;
   signalAPercent: number;
