@@ -1450,16 +1450,6 @@ export default function App() {
                 {polling ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 {polling ? t('monitor.stopPolling') : t('monitor.startPolling')}
               </button>
-
-              <button
-                type="button"
-                disabled={!connected || isReadingAll}
-                onClick={() => void handleReadAllParams()}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-medium transition cursor-pointer disabled:cursor-not-allowed"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isReadingAll ? 'animate-spin' : ''}`} />
-                {t('monitor.singleRead')}
-              </button>
             </div>
           </div>
 
