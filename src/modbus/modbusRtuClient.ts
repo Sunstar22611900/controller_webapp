@@ -46,12 +46,32 @@ export function isWebSerialSupported(): boolean {
   return typeof navigator !== 'undefined' && 'serial' in navigator;
 }
 
+export interface IModbusClient {
+  readonly connected: boolean;
+  getPortLabel(): string;
+  connect(options: SerialConnectOptions): Promise<void>;
+  disconnect(): Promise<void>;
+  readHoldingRegisters(
+    slaveId: number,
+    startAddr: number,
+    quantity: number,
+    timeoutMs?: number,
+    retries?: number
+  ): Promise<number[]>;
+  writeSingleRegister(
+    slaveId: number,
+    addr: number,
+    value: number,
+    timeoutMs?: number
+  ): Promise<void>;
+}
+
 /**
  * Web Serial API Modbus RTU Master (supports FC 0x03 & FC 0x06).
  * Uses an internal FIFO queue to guarantee half-duplex RS-485 requests never overlap,
  * and a persistent background reader so OS/USB-Serial buffers are drained continuously.
  */
-export class WebSerialModbusClient {
+export class WebSerialModbusClient implements IModbusClient {
   private port: SerialPort | null = null;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private readLoopPromise: Promise<void> | null = null;

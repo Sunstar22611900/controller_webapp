@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cpu,
   Download,
   Globe,
   Moon,
@@ -27,6 +28,7 @@ import CsvExportModal, {
   type ExportScope,
   type MonitorHistorySample,
 } from './components/CsvExportModal';
+import DemoControlPanel from './components/DemoControlPanel';
 import DualRangeSlider from './components/DualRangeSlider';
 import ParameterPanel, { type ParameterBatchItem } from './components/ParameterPanel';
 import QuickSetupWizardModal from './components/QuickSetupWizardModal';
@@ -34,10 +36,16 @@ import Sparkline from './components/Sparkline';
 import { type Locale, LOCALE_OPTIONS, translate, useI18n } from './i18n';
 import { usePwaStatus } from './pwa/usePwaStatus';
 import {
+  type IModbusClient,
   isWebSerialSupported,
   type ModbusLogEntry,
   WebSerialModbusClient,
 } from './modbus/modbusRtuClient';
+import {
+  createDefaultDemoSimConfig,
+  type DemoSimConfig,
+  VirtualModbusClient,
+} from './modbus/virtualModbusClient';
 import {
   BAUD_RATES,
   type ChannelSignalSource,
@@ -131,6 +139,12 @@ function formatTimeWithMs(): string {
   );
 }
 
+function isInitialDemoUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('demo') === '1' || window.location.hash === '#demo';
+}
+
 function confirmFactoryReset(mode: ControllerMode, locale: Locale): boolean {
   const warningMsg = translate(
     locale,
@@ -203,9 +217,15 @@ export default function App() {
   }, [theme]);
 
   // Connection state
+  const [demoMode, setDemoMode] = useState<boolean>(() => isInitialDemoUrl());
   const [mode, setMode] = useState<ControllerMode>(initialPrefs.mode);
+  const [demoConfig, setDemoConfig] = useState<DemoSimConfig>(() =>
+    createDefaultDemoSimConfig(initialPrefs.mode)
+  );
   const [baudRate, setBaudRate] = useState<number>(initialPrefs.baudRate);
-  const [slaveId, setSlaveId] = useState<number>(initialPrefs.slaveId);
+  const [slaveId, setSlaveId] = useState<number>(() =>
+    isInitialDemoUrl() ? 1 : initialPrefs.slaveId
+  );
   const [connected, setConnected] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [renderedError, setRenderedError] = useState<string | null>(null);
@@ -263,7 +283,11 @@ export default function App() {
   // Logs
   const [logs, setLogs] = useState<ModbusLogEntry[]>([]);
 
-  const clientRef = useRef<WebSerialModbusClient | null>(null);
+  const realClientRef = useRef<WebSerialModbusClient | null>(null);
+  const virtualClientRef = useRef<VirtualModbusClient | null>(null);
+  const clientRef = useRef<IModbusClient | null>(null);
+  const unexpectedDemoDisconnectRef = useRef<() => void>(() => {});
+  const didAutoStartDemoRef = useRef<boolean>(false);
   const pollTimerRef = useRef<number | null>(null);
   const pollingActiveRef = useRef<boolean>(false);
   const monitorSliderTimersRef = useRef<Record<number, number>>({});
@@ -284,9 +308,17 @@ export default function App() {
     });
   }, []);
 
-  if (!clientRef.current) {
-    clientRef.current = new WebSerialModbusClient(appendLog);
+  if (!realClientRef.current) {
+    realClientRef.current = new WebSerialModbusClient(appendLog);
   }
+  if (!virtualClientRef.current) {
+    virtualClientRef.current = new VirtualModbusClient(
+      appendLog,
+      () => unexpectedDemoDisconnectRef.current(),
+      mode
+    );
+  }
+  clientRef.current = demoMode ? virtualClientRef.current : realClientRef.current;
 
   const stopPolling = useCallback(() => {
     pollingActiveRef.current = false;
@@ -296,6 +328,17 @@ export default function App() {
     }
     setPolling(false);
   }, []);
+
+  unexpectedDemoDisconnectRef.current = () => {
+    stopPolling();
+    clearMonitorSliderTimers();
+    setConnected(false);
+    setErrorBanner(t('demo.wireUsbMissing'));
+  };
+
+  useEffect(() => {
+    virtualClientRef.current?.updateConfig(demoConfig);
+  }, [demoConfig]);
 
   // Auto-dismiss floating error toast after 4s while retaining text during fade-out
   useEffect(() => {
@@ -410,7 +453,8 @@ export default function App() {
     return () => {
       stopPolling();
       clearMonitorSliderTimers();
-      void clientRef.current?.disconnect();
+      void realClientRef.current?.disconnect();
+      void virtualClientRef.current?.disconnect();
     };
   }, [stopPolling, clearMonitorSliderTimers]);
 
@@ -437,6 +481,7 @@ export default function App() {
   const handleModeChange = (nextMode: ControllerMode) => {
     clearMonitorSliderTimers();
     setMode(nextMode);
+    setDemoConfig((prev) => ({ ...prev, mode: nextMode }));
     setSelectedPresetIdx('');
     setWriteAddrHex(nextMode === 'dual' ? '0009' : '0006');
     setWriteValue('0');
@@ -448,6 +493,113 @@ export default function App() {
     setExportModalOpen(false);
     setLastSyncedAt(null);
     setParamFeedback(null);
+
+    if (demoMode) {
+      const updatedConfig: DemoSimConfig = { ...demoConfig, mode: nextMode };
+      virtualClientRef.current?.updateConfig(updatedConfig);
+      if (connected) {
+        setMonitor(null);
+        void handleReadAllParams(nextMode, slaveId, virtualClientRef.current);
+      }
+    }
+  };
+
+  const enterDemoMode = async () => {
+    stopPolling();
+    clearMonitorSliderTimers();
+    setErrorBanner(null);
+    setParamFeedback(null);
+
+    if (realClientRef.current?.connected) {
+      await realClientRef.current.disconnect();
+    }
+
+    const nextConfig = createDefaultDemoSimConfig(mode);
+    setDemoConfig(nextConfig);
+    const vClient = virtualClientRef.current;
+    vClient?.resetDevice();
+    vClient?.updateConfig(nextConfig);
+
+    clientRef.current = vClient;
+    setDemoMode(true);
+    setConnected(false);
+    setStats({ ok: 0, err: 0, lastLatencyMs: 0 });
+    setHistory([]);
+    setMonitor(null);
+    setDeviceValues({});
+    setMonitorSliderValues({});
+    setCurrentRangeDrafts({});
+    setLastSyncedAt(null);
+    setSlaveId(1);
+
+    if (vClient && nextConfig.wiring.usbAdapter) {
+      try {
+        await vClient.connect({ baudRate });
+        setConnected(true);
+        await handleReadAllParams(mode, 1, vClient);
+        pollingActiveRef.current = true;
+        setPolling(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorBanner(msg);
+      }
+    }
+  };
+
+  const exitDemoMode = async () => {
+    stopPolling();
+    clearMonitorSliderTimers();
+    setErrorBanner(null);
+    setParamFeedback(null);
+
+    await virtualClientRef.current?.disconnect();
+    clientRef.current = realClientRef.current;
+    setDemoMode(false);
+    setConnected(false);
+    setDeviceValues({});
+    setMonitorSliderValues({});
+    setCurrentRangeDrafts({});
+    setMonitor(null);
+    setHistory([]);
+    setStats({ ok: 0, err: 0, lastLatencyMs: 0 });
+    setLastSyncedAt(null);
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      let changed = false;
+      if (url.searchParams.has('demo')) {
+        url.searchParams.delete('demo');
+        changed = true;
+      }
+      if (url.hash === '#demo') {
+        url.hash = '';
+        changed = true;
+      }
+      if (changed) {
+        window.history.replaceState(
+          null,
+          '',
+          url.pathname + url.search + url.hash
+        );
+      }
+    }
+  };
+
+  const handleResetDemoDevice = async () => {
+    const vClient = virtualClientRef.current;
+    if (!vClient) return;
+    setErrorBanner(null);
+    setParamFeedback(null);
+    vClient.resetDevice();
+    setSlaveId(1);
+    setHistory([]);
+    if (vClient.connected && demoConfig.wiring.power && demoConfig.wiring.rs485) {
+      await handleReadAllParams(mode, 1, vClient);
+    } else {
+      setDeviceValues({});
+      setMonitor(null);
+      setLastSyncedAt(null);
+    }
   };
 
   const handleConnect = async () => {
@@ -614,16 +766,25 @@ export default function App() {
     }
   };
 
-  const handleReadAllParams = async () => {
-    const client = clientRef.current;
+  const handleReadAllParams = async (
+    overrideMode: ControllerMode = mode,
+    overrideSlaveId: number = slaveId,
+    overrideClient: IModbusClient | null = clientRef.current
+  ) => {
+    const client = overrideClient;
     if (!client || !client.connected) return;
     setErrorBanner(null);
     setParamFeedback(null);
     setIsReadingAll(true);
 
-    const quantity = mode === 'dual' ? 40 : 14;
+    const quantity = overrideMode === 'dual' ? 40 : 14;
     try {
-      const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 1500);
+      const regs = await client.readHoldingRegisters(
+        overrideSlaveId,
+        0x0000,
+        quantity,
+        1500
+      );
       const nextValues: Record<number, number> = {};
       regs.forEach((value, idx) => {
         nextValues[idx] = value;
@@ -631,8 +792,8 @@ export default function App() {
       setDeviceValues(nextValues);
       setLastSyncedAt(formatTimeWithMs());
       const snapshot = parseMonitorRegisters(
-        mode,
-        regs.slice(0, mode === 'dual' ? 6 : 3)
+        overrideMode,
+        regs.slice(0, overrideMode === 'dual' ? 6 : 3)
       );
       setMonitor(snapshot);
       recordMonitorSnapshot(snapshot);
@@ -644,6 +805,29 @@ export default function App() {
       setIsReadingAll(false);
     }
   };
+
+  // Auto-connect and start polling when opened via ?demo=1 or #demo
+  useEffect(() => {
+    if (!demoMode || didAutoStartDemoRef.current) return;
+    didAutoStartDemoRef.current = true;
+    const vClient = virtualClientRef.current;
+    if (!vClient) return;
+    vClient.updateConfig(demoConfig);
+    clientRef.current = vClient;
+    void (async () => {
+      try {
+        await vClient.connect({ baudRate });
+        setConnected(true);
+        await handleReadAllParams(mode, 1, vClient);
+        pollingActiveRef.current = true;
+        setPolling(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorBanner(msg);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleWriteParam = async (def: RegisterDefinition, rawValue: number) => {
     const client = clientRef.current;
@@ -861,6 +1045,10 @@ export default function App() {
 
     setErrorBanner(null);
     setMode(targetMode);
+    setDemoConfig((prev) => ({ ...prev, mode: targetMode }));
+    if (demoMode) {
+      virtualClientRef.current?.updateConfig({ ...demoConfig, mode: targetMode });
+    }
     setBaudRate(targetBaud);
     setSlaveId(targetSlaveId);
     setWriteAddrHex(targetMode === 'dual' ? '0009' : '0006');
@@ -1283,8 +1471,13 @@ export default function App() {
               </span>
             ) : null}
 
-            {/* Web Serial support badge */}
-            {serialSupported ? (
+            {/* Demo mode or Web Serial support badge */}
+            {demoMode ? (
+              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                <Cpu className="w-3.5 h-3.5" />
+                {t('demo.headerBadge')}
+              </span>
+            ) : serialSupported ? (
               <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {t('app.webSerialOk')}
@@ -1297,6 +1490,19 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {/* Demo Virtual Amplifier & Wiring Checklist */}
+        {demoMode && (
+          <DemoControlPanel
+            mode={mode}
+            connected={connected}
+            config={demoConfig}
+            deviceValues={deviceValues}
+            onChangeConfig={setDemoConfig}
+            onResetDevice={() => void handleResetDemoDevice()}
+            onExitDemo={() => void exitDemoMode()}
+          />
+        )}
 
         {/* Connection Bar */}
         <section className="rounded-xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
@@ -1367,11 +1573,11 @@ export default function App() {
                 </select>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {!connected ? (
                   <button
                     type="button"
-                    disabled={!serialSupported}
+                    disabled={!serialSupported && !demoMode}
                     onClick={() => void handleConnect()}
                     className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
                   >
@@ -1386,6 +1592,17 @@ export default function App() {
                   >
                     <PlugZap className="w-3.5 h-3.5" />
                     {t('conn.disconnectBtn')}
+                  </button>
+                )}
+
+                {!demoMode && (
+                  <button
+                    type="button"
+                    onClick={() => void enterDemoMode()}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition cursor-pointer"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    {t('demo.enterBtn')}
                   </button>
                 )}
               </div>
@@ -2150,7 +2367,7 @@ export default function App() {
             {!connected ? (
               <button
                 type="button"
-                disabled={!serialSupported}
+                disabled={!serialSupported && !demoMode}
                 onClick={() => void handleConnect()}
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium transition cursor-pointer"
               >
