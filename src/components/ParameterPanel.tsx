@@ -510,8 +510,65 @@ export default function ParameterPanel({
         errors[pair.maxAddr] = t('params.errMaxGap', { limit: minAllowedMax });
       }
     }
+
+    // Dual-mode analog signal conflict check:
+    // Feedback signals (000FH, 0019H) cannot reuse the same physical channel (Signal 1 / Signal 2)
+    // as input signals (000EH, 0018H) or each other.
+    if (mode === 'dual') {
+      const resolveAnalogChannel = (addr: number): 1 | 2 | null => {
+        const raw = resolveRaw(addr);
+        if (raw === null) return null;
+        if (addr === 0x000e) return raw === 0 ? 1 : null;
+        if (addr === 0x0018) return raw === 1 ? 1 : raw === 2 ? 2 : null;
+        if (addr === 0x000f || addr === 0x0019) {
+          return raw === 1 ? 1 : raw === 2 ? 2 : null;
+        }
+        return null;
+      };
+
+      const regNameByAddr = (addr: number): string => {
+        const def = registers.find((r) => r.addr === addr);
+        const hex = formatAddrHex(addr);
+        return def ? `${def.name} (${hex})` : hex;
+      };
+
+      const signalConflictPairs: ReadonlyArray<[number, number]> = [
+        [0x000f, 0x000e],
+        [0x000f, 0x0018],
+        [0x0019, 0x000e],
+        [0x0019, 0x0018],
+        [0x000f, 0x0019],
+      ];
+
+      const conflictsByAddr: Record<number, { signal: 1 | 2; targets: string[] }> = {};
+      for (const [addrA, addrB] of signalConflictPairs) {
+        const sigA = resolveAnalogChannel(addrA);
+        const sigB = resolveAnalogChannel(addrB);
+        if (sigA !== null && sigA === sigB) {
+          if (!conflictsByAddr[addrA]) {
+            conflictsByAddr[addrA] = { signal: sigA, targets: [] };
+          }
+          conflictsByAddr[addrA].targets.push(regNameByAddr(addrB));
+
+          if (!conflictsByAddr[addrB]) {
+            conflictsByAddr[addrB] = { signal: sigB, targets: [] };
+          }
+          conflictsByAddr[addrB].targets.push(regNameByAddr(addrA));
+        }
+      }
+
+      const targetSeparator = locale === 'en' ? ', ' : '、';
+      for (const [addrStr, info] of Object.entries(conflictsByAddr)) {
+        const addr = Number(addrStr);
+        errors[addr] = t('params.errSignalConflict', {
+          target: info.targets.join(targetSeparator),
+          signal: info.signal === 1 ? t('params.signal1') : t('params.signal2'),
+        });
+      }
+    }
+
     return errors;
-  }, [mode, drafts, parsedMap, deviceValues, t]);
+  }, [mode, drafts, parsedMap, deviceValues, registers, locale, t]);
 
   const dirtyItems = useMemo<ParameterBatchItem[]>(() => {
     const items: ParameterBatchItem[] = [];

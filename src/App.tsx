@@ -207,7 +207,6 @@ export default function App() {
   const [baudRate, setBaudRate] = useState<number>(initialPrefs.baudRate);
   const [slaveId, setSlaveId] = useState<number>(initialPrefs.slaveId);
   const [connected, setConnected] = useState<boolean>(false);
-  const [portLabel, setPortLabel] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [renderedError, setRenderedError] = useState<string | null>(null);
 
@@ -459,7 +458,6 @@ export default function App() {
     try {
       await client.connect({ baudRate });
       setConnected(true);
-      setPortLabel(client.getPortLabel());
       await handleReadAllParams();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -476,7 +474,6 @@ export default function App() {
     setErrorBanner(null);
     await clientRef.current?.disconnect();
     setConnected(false);
-    setPortLabel(null);
     setDeviceValues({});
     setMonitorSliderValues({});
     setCurrentRangeDrafts({});
@@ -871,7 +868,6 @@ export default function App() {
     if (!client.connected) {
       await client.connect({ baudRate: targetBaud });
       setConnected(true);
-      setPortLabel(client.getPortLabel());
     }
 
     setIsReadingAll(true);
@@ -1317,7 +1313,7 @@ export default function App() {
                   connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
                 }`}
               />
-              <span>{portLabel ?? t('conn.notConnected')}</span>
+              <span>{connected ? t('conn.connected') : t('conn.notConnected')}</span>
             </div>
           </div>
 
@@ -2120,7 +2116,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* Row 2: Compact Connection Bar (Baud Rate + Slave ID + Connect/Disconnect + Status) */}
+        {/* Row 2: Compact Connection Bar (Baud Rate + Slave ID on left, Connect/Disconnect on right) */}
         <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-11 py-1 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1.5 text-xs">
@@ -2158,7 +2154,9 @@ export default function App() {
                 className="w-16 h-7 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs font-mono font-medium text-slate-100"
               />
             </div>
+          </div>
 
+          <div className="flex items-center shrink-0">
             {!connected ? (
               <button
                 type="button"
@@ -2179,17 +2177,6 @@ export default function App() {
                 {t('conn.disconnectBtn')}
               </button>
             )}
-          </div>
-
-          <div className="flex items-center gap-1.5 text-xs text-slate-400 shrink-0">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
-              }`}
-            />
-            <span className="truncate max-w-44">
-              {portLabel ?? t('conn.notConnected')}
-            </span>
           </div>
         </div>
 
