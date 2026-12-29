@@ -160,6 +160,9 @@ export class VirtualModbusClient implements IModbusClient {
   private currentFloatA = 0;
   private currentFloatB = 0;
   private currentFloatSingle = 0;
+  private latchedShortA = false;
+  private latchedShortB = false;
+  private latchedShortSingle = false;
   private lastPhysicsAt = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private logSeq = 0;
@@ -199,6 +202,14 @@ export class VirtualModbusClient implements IModbusClient {
     });
   }
 
+  public getLatchedShorts(): { a: boolean; b: boolean; single: boolean } {
+    return {
+      a: this.latchedShortA,
+      b: this.latchedShortB,
+      single: this.latchedShortSingle,
+    };
+  }
+
   public resetDevice(): void {
     this.dualRegs = createDefaultDualRegisters();
     this.singleRegs = createDefaultSingleRegisters();
@@ -206,6 +217,9 @@ export class VirtualModbusClient implements IModbusClient {
     this.currentFloatA = 0;
     this.currentFloatB = 0;
     this.currentFloatSingle = 0;
+    this.latchedShortA = false;
+    this.latchedShortB = false;
+    this.latchedShortSingle = false;
     this.lastPhysicsAt = Date.now();
     this.emitLog('INFO', '虛擬控制器已重置為出廠預設值 (Slave ID = 1)');
   }
@@ -224,6 +238,12 @@ export class VirtualModbusClient implements IModbusClient {
       this.onUnexpectedDisconnect?.();
     }
 
+    if (prevPower !== nextConfig.wiring.power) {
+      this.latchedShortA = false;
+      this.latchedShortB = false;
+      this.latchedShortSingle = false;
+    }
+
     if (!prevPower && nextConfig.wiring.power) {
       if (this.config.mode === 'dual') {
         this.activeSlaveId = clamp(this.dualRegs[0x000b] || 1, 1, 247);
@@ -234,6 +254,23 @@ export class VirtualModbusClient implements IModbusClient {
       this.currentFloatB = 0;
       this.currentFloatSingle = 0;
       this.lastPhysicsAt = Date.now();
+    }
+
+    if (nextConfig.wiring.power) {
+      if (nextConfig.mode === 'dual') {
+        if (nextConfig.faultA === 'coilShort' && nextConfig.wiring.coilA) {
+          this.latchedShortA = true;
+        }
+        if (
+          this.dualRegs[0x0018] !== 0 &&
+          nextConfig.faultB === 'coilShort' &&
+          nextConfig.wiring.coilB
+        ) {
+          this.latchedShortB = true;
+        }
+      } else if (nextConfig.faultA === 'coilShort' && nextConfig.wiring.coil) {
+        this.latchedShortSingle = true;
+      }
     }
   }
 
@@ -300,6 +337,7 @@ export class VirtualModbusClient implements IModbusClient {
       signalWired: boolean;
       rawSignalPercent: number;
       fault: DemoFaultMode;
+      latchedShort: boolean;
       maxCurrentRaw: number;
       minCurrentRaw: number;
       rampUpRaw: number;
@@ -322,20 +360,24 @@ export class VirtualModbusClient implements IModbusClient {
     }
 
     let statusReg = 0;
-    let effectiveSignal = clamp(params.rawSignalPercent, 0, 100);
+    let effectiveSignal = params.signalWired
+      ? clamp(params.rawSignalPercent, 0, 100)
+      : 0;
 
-    if (params.fault === 'coilShort' && params.coilWired) {
+    if (params.latchedShort || (params.fault === 'coilShort' && params.coilWired)) {
       statusReg = 4;
     } else if (!params.coilWired) {
       statusReg = 3;
     } else if (params.is4to20mA && !params.signalWired) {
       statusReg = 1;
       effectiveSignal = 0;
-    } else if (params.fault === 'signalOverload') {
+    } else if (
+      params.is4to20mA &&
+      params.signalWired &&
+      params.fault === 'signalOverload'
+    ) {
       statusReg = 2;
       effectiveSignal = 100;
-    } else if (!params.signalWired) {
-      effectiveSignal = 0;
     }
 
     let targetCurrent = 0;
@@ -395,6 +437,9 @@ export class VirtualModbusClient implements IModbusClient {
       const regs = this.dualRegs;
 
       // Channel A
+      if (this.config.faultA === 'coilShort' && wiring.coilA) {
+        this.latchedShortA = true;
+      }
       const inputASel = regs[0x000e];
       const sig1Type = regs[0x0006];
       const isA4to20 = inputASel === 0 && sig1Type === 2;
@@ -407,6 +452,7 @@ export class VirtualModbusClient implements IModbusClient {
         signalWired: aSignalWired,
         rawSignalPercent: aRawSignal,
         fault: this.config.faultA,
+        latchedShort: this.latchedShortA,
         maxCurrentRaw: regs[0x0010],
         minCurrentRaw: regs[0x0011],
         rampUpRaw: regs[0x0012],
@@ -451,6 +497,10 @@ export class VirtualModbusClient implements IModbusClient {
           break;
       }
 
+      if (bEnabled && this.config.faultB === 'coilShort' && wiring.coilB) {
+        this.latchedShortB = true;
+      }
+
       const resB = this.advanceChannelPhysics(dt, this.currentFloatB, {
         enabled: bEnabled,
         coilWired: wiring.coilB,
@@ -458,6 +508,7 @@ export class VirtualModbusClient implements IModbusClient {
         signalWired: bSignalWired,
         rawSignalPercent: bRawSignal,
         fault: this.config.faultB,
+        latchedShort: this.latchedShortB,
         maxCurrentRaw: regs[0x001a],
         minCurrentRaw: regs[0x001b],
         rampUpRaw: regs[0x001c],
@@ -470,6 +521,9 @@ export class VirtualModbusClient implements IModbusClient {
       regs[0x0005] = resB.statusReg;
     } else {
       const regs = this.singleRegs;
+      if (this.config.faultA === 'coilShort' && wiring.coil) {
+        this.latchedShortSingle = true;
+      }
       const inputSel = regs[0x0003];
       let is4to20 = false;
       let signalWired = true;
@@ -495,6 +549,7 @@ export class VirtualModbusClient implements IModbusClient {
         signalWired,
         rawSignalPercent: rawSignal,
         fault: this.config.faultA,
+        latchedShort: this.latchedShortSingle,
         maxCurrentRaw: regs[0x0008],
         minCurrentRaw: regs[0x0009],
         rampUpRaw: regs[0x000a],

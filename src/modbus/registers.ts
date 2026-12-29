@@ -50,7 +50,7 @@ const STATUS_CODE_OPTIONS: Record<number, string> = {
   1: '電流控制信號斷路',
   2: '電流控制信號過載',
   3: '線圈開路',
-  4: '線圈短路',
+  4: '線圈短路，排除問題後需重開機',
 };
 
 const CONTROLLER_STATUS_MAP: Record<number, { label: string; isError: boolean }> = {
@@ -58,7 +58,7 @@ const CONTROLLER_STATUS_MAP: Record<number, { label: string; isError: boolean }>
   1: { label: '電流控制信號斷路', isError: true },
   2: { label: '電流控制信號過載', isError: true },
   3: { label: '線圈開路', isError: true },
-  4: { label: '線圈短路', isError: true },
+  4: { label: '線圈短路，排除問題後需重開機', isError: true },
 };
 
 export const DUAL_STATUS_MAP = CONTROLLER_STATUS_MAP;

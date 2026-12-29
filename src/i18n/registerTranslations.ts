@@ -13,21 +13,21 @@ const STATUS_LABELS_BY_LOCALE: Record<Locale, Record<number, string>> = {
     1: '電流控制信號斷路',
     2: '電流控制信號過載',
     3: '線圈開路',
-    4: '線圈短路',
+    4: '線圈短路，排除問題後需重開機',
   },
   'zh-CN': {
     0: '正常',
     1: '电流控制信号断路',
     2: '电流控制信号过载',
     3: '线圈开路',
-    4: '线圈短路',
+    4: '线圈短路，排除问题后需重启',
   },
   en: {
     0: 'Normal',
     1: 'Current Signal Broken',
     2: 'Overload',
     3: 'Coil Open',
-    4: 'Coil Short',
+    4: 'Coil Short (Power Cycle Required)',
   },
 };
 

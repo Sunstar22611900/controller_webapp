@@ -28,6 +28,7 @@ interface DemoControlPanelProps {
   connected: boolean;
   config: DemoSimConfig;
   deviceValues: Record<number, number>;
+  latchedShorts?: { a: boolean; b: boolean; single: boolean };
   onChangeConfig: (
     updater: DemoSimConfig | ((prev: DemoSimConfig) => DemoSimConfig)
   ) => void;
@@ -64,6 +65,7 @@ export default function DemoControlPanel({
   connected,
   config,
   deviceValues,
+  latchedShorts,
   onChangeConfig,
   onResetDevice,
   onExitDemo,
@@ -76,6 +78,14 @@ export default function DemoControlPanel({
   const sig2IsCurrent = deviceValues[0x0007] === 2;
   const dualBNoOutput = mode === 'dual' && deviceValues[0x0018] === 0;
   const singleInputSel = deviceValues[0x0003] ?? 0;
+  const isA4to20mA =
+    mode === 'dual'
+      ? deviceValues[0x000e] === 0 && sig1IsCurrent
+      : singleInputSel === 2;
+  const isB4to20mA =
+    mode === 'dual' &&
+    ((deviceValues[0x0018] === 1 && sig1IsCurrent) ||
+      (deviceValues[0x0018] === 2 && sig2IsCurrent));
 
   const wiringItems: WiringItemDef[] =
     mode === 'dual'
@@ -249,6 +259,8 @@ export default function DemoControlPanel({
     channel: 'A' | 'B',
     value: DemoFaultMode,
     coilOpen: boolean,
+    is4to20mA: boolean,
+    isLatchedShort: boolean,
     accentClass: string
   ) => {
     const options: { id: DemoFaultMode; label: string }[] = [
@@ -269,18 +281,25 @@ export default function DemoControlPanel({
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           {options.map((opt) => {
-            const active = value === opt.id && !coilOpen;
+            const overloadDisabled = opt.id === 'signalOverload' && !is4to20mA;
+            const active = value === opt.id && !coilOpen && !overloadDisabled;
             return (
               <button
                 key={opt.id}
                 type="button"
+                disabled={overloadDisabled}
+                title={
+                  overloadDisabled ? t('demo.faultOverloadOnly4to20') : undefined
+                }
                 onClick={() => handleFaultChange(channel, opt.id)}
-                className={`h-8 px-2 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                  active
+                className={`h-8 px-2 rounded-lg text-xs font-medium border transition ${
+                  overloadDisabled
+                    ? 'bg-slate-950 border-slate-800 text-slate-500 opacity-40 cursor-not-allowed'
+                    : active
                     ? opt.id === 'none'
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-rose-600 border-rose-500 text-white'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      ? 'bg-emerald-600 border-emerald-500 text-white cursor-pointer'
+                      : 'bg-rose-600 border-rose-500 text-white cursor-pointer'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 cursor-pointer'
                 }`}
               >
                 {opt.label}
@@ -288,6 +307,12 @@ export default function DemoControlPanel({
             );
           })}
         </div>
+        {isLatchedShort && value !== 'coilShort' && (
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('demo.faultShortLatchedNote')}</span>
+          </div>
+        )}
       </div>
     );
   };
@@ -658,6 +683,8 @@ export default function DemoControlPanel({
                     'A',
                     config.faultA,
                     !wiring.coilA,
+                    isA4to20mA,
+                    Boolean(latchedShorts?.a),
                     'text-sky-400'
                   )}
                   {renderFaultSelector(
@@ -665,6 +692,8 @@ export default function DemoControlPanel({
                     'B',
                     config.faultB,
                     !wiring.coilB && !dualBNoOutput,
+                    isB4to20mA,
+                    Boolean(latchedShorts?.b),
                     'text-indigo-400'
                   )}
                 </div>
@@ -674,6 +703,8 @@ export default function DemoControlPanel({
                   'A',
                   config.faultA,
                   !wiring.coil,
+                  isA4to20mA,
+                  Boolean(latchedShorts?.single),
                   'text-sky-400'
                 )
               )}

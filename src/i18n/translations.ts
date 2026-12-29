@@ -437,6 +437,11 @@ export const zhTW = {
   'demo.faultCoilShort': '線圈短路 (4)',
   'demo.faultSigOverload': '信號過載 (2)',
   'demo.faultCoilOpenNote': '線圈未接 → 自動回報開路 (3)',
+  'demo.faultShortLatchedNote': '短路保護已鎖存：請取消並重新勾選「接上電源」重開機',
+  'demo.faultOverloadOnly4to20': '僅限類比 4~20mA 輸入模式可使用',
+  'demo.exitBlockedUnsupported':
+    '目前瀏覽器不支援 Web Serial API（例如 iOS、Safari 或 Firefox），因此維持在 Demo 模式。若要連接實體 USB-RS485 控制器，請改用桌面版 Chrome 或 Edge 瀏覽器開啟。',
+  'monitor.statusOff': '關閉',
   'demo.rs485Reversed': '模擬 RS-485 A/B 反接 (收到亂碼、觸發 CRC 校驗錯誤)',
 } as const;
 
@@ -882,6 +887,11 @@ export const zhCN: TranslationDictionary = {
   'demo.faultCoilShort': '线圈短路 (4)',
   'demo.faultSigOverload': '信号过载 (2)',
   'demo.faultCoilOpenNote': '线圈未接 → 自动回报开路 (3)',
+  'demo.faultShortLatchedNote': '短路保护已锁存：请取消并重新勾选「接上电源」重启',
+  'demo.faultOverloadOnly4to20': '仅限模拟 4~20mA 输入模式可使用',
+  'demo.exitBlockedUnsupported':
+    '当前浏览器不支持 Web Serial API（例如 iOS、Safari 或 Firefox），因此保持在 Demo 模式。如需连接实体 USB-RS485 控制器，请改用桌面版 Chrome 或 Edge 浏览器打开。',
+  'monitor.statusOff': '关闭',
   'demo.rs485Reversed': '模拟 RS-485 A/B 反接 (收到乱码、触发 CRC 校验错误)',
 };
 
@@ -1327,6 +1337,12 @@ export const en: TranslationDictionary = {
   'demo.faultCoilShort': 'Coil Short (4)',
   'demo.faultSigOverload': 'Signal Overload (2)',
   'demo.faultCoilOpenNote': 'Coil unwired → auto Open (3)',
+  'demo.faultShortLatchedNote':
+    'Short-circuit latched: uncheck and re-check Power to reboot',
+  'demo.faultOverloadOnly4to20': 'Available only in 4~20mA analog input mode',
+  'demo.exitBlockedUnsupported':
+    'Your browser does not support the Web Serial API (e.g., iOS, Safari, or Firefox), so Demo Mode remains active. Please use desktop Chrome or Edge to connect to a physical USB-RS485 controller.',
+  'monitor.statusOff': 'Off',
   'demo.rs485Reversed': 'Simulate RS-485 A/B swapped (garbled RX & CRC error)',
 };
 

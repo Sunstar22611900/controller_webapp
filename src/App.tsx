@@ -145,6 +145,49 @@ function isInitialDemoUrl(): boolean {
   return params.get('demo') === '1' || window.location.hash === '#demo';
 }
 
+function formatMonitorAnalogValue(
+  mode: ControllerMode,
+  channel: 'A' | 'B',
+  deviceValues: Record<number, number>,
+  percent: number | undefined,
+  statusCode: number | undefined
+): string | null {
+  if (percent === undefined) return null;
+
+  let analogType: number | undefined;
+  if (mode === 'dual') {
+    if (channel === 'A') {
+      if (deviceValues[0x000e] === 0) {
+        analogType = deviceValues[0x0006];
+      }
+    } else {
+      const selB = deviceValues[0x0018];
+      if (selB === 1) {
+        analogType = deviceValues[0x0006];
+      } else if (selB === 2) {
+        analogType = deviceValues[0x0007];
+      }
+    }
+  } else {
+    const sel = deviceValues[0x0003];
+    if (sel === 0 || sel === 1 || sel === 2) {
+      analogType = sel;
+    }
+  }
+
+  if (analogType === 0) {
+    return `${(percent * 0.1).toFixed(1)}V`;
+  }
+  if (analogType === 1) {
+    return `${(percent * 0.05).toFixed(1)}V`;
+  }
+  if (analogType === 2) {
+    if (statusCode === 1) return '0.0mA';
+    return `${(4 + percent * 0.16).toFixed(1)}mA`;
+  }
+  return null;
+}
+
 function confirmFactoryReset(mode: ControllerMode, locale: Locale): boolean {
   const warningMsg = translate(
     locale,
@@ -217,14 +260,21 @@ export default function App() {
   }, [theme]);
 
   // Connection state
-  const [demoMode, setDemoMode] = useState<boolean>(() => isInitialDemoUrl());
+  const [demoMode, setDemoMode] = useState<boolean>(
+    () => isInitialDemoUrl() || !serialSupported
+  );
   const [mode, setMode] = useState<ControllerMode>(initialPrefs.mode);
   const [demoConfig, setDemoConfig] = useState<DemoSimConfig>(() =>
     createDefaultDemoSimConfig(initialPrefs.mode)
   );
+  const [latchedShorts, setLatchedShorts] = useState<{
+    a: boolean;
+    b: boolean;
+    single: boolean;
+  }>({ a: false, b: false, single: false });
   const [baudRate, setBaudRate] = useState<number>(initialPrefs.baudRate);
   const [slaveId, setSlaveId] = useState<number>(() =>
-    isInitialDemoUrl() ? 1 : initialPrefs.slaveId
+    isInitialDemoUrl() || !serialSupported ? 1 : initialPrefs.slaveId
   );
   const [connected, setConnected] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -329,6 +379,16 @@ export default function App() {
     setPolling(false);
   }, []);
 
+  const syncLatchedShorts = useCallback(() => {
+    const next = virtualClientRef.current?.getLatchedShorts();
+    if (!next) return;
+    setLatchedShorts((prev) =>
+      prev.a === next.a && prev.b === next.b && prev.single === next.single
+        ? prev
+        : next
+    );
+  }, []);
+
   unexpectedDemoDisconnectRef.current = () => {
     stopPolling();
     clearMonitorSliderTimers();
@@ -338,7 +398,32 @@ export default function App() {
 
   useEffect(() => {
     virtualClientRef.current?.updateConfig(demoConfig);
-  }, [demoConfig]);
+    syncLatchedShorts();
+  }, [demoConfig, syncLatchedShorts]);
+
+  // Clear signalOverload injection automatically when input leaves analog 4~20mA
+  useEffect(() => {
+    if (!demoMode) return;
+    const isA4to20 =
+      mode === 'dual'
+        ? deviceValues[0x000e] === 0 && deviceValues[0x0006] === 2
+        : deviceValues[0x0003] === 2;
+    const isB4to20 =
+      mode === 'dual' &&
+      ((deviceValues[0x0018] === 1 && deviceValues[0x0006] === 2) ||
+        (deviceValues[0x0018] === 2 && deviceValues[0x0007] === 2));
+
+    setDemoConfig((prev) => {
+      const clearA = prev.faultA === 'signalOverload' && !isA4to20;
+      const clearB = prev.faultB === 'signalOverload' && !isB4to20;
+      if (!clearA && !clearB) return prev;
+      return {
+        ...prev,
+        faultA: clearA ? 'none' : prev.faultA,
+        faultB: clearB ? 'none' : prev.faultB,
+      };
+    });
+  }, [demoMode, mode, deviceValues]);
 
   // Auto-dismiss floating error toast after 4s while retaining text during fade-out
   useEffect(() => {
@@ -504,49 +589,12 @@ export default function App() {
     }
   };
 
-  const enterDemoMode = async () => {
-    stopPolling();
-    clearMonitorSliderTimers();
-    setErrorBanner(null);
-    setParamFeedback(null);
-
-    if (realClientRef.current?.connected) {
-      await realClientRef.current.disconnect();
-    }
-
-    const nextConfig = createDefaultDemoSimConfig(mode);
-    setDemoConfig(nextConfig);
-    const vClient = virtualClientRef.current;
-    vClient?.resetDevice();
-    vClient?.updateConfig(nextConfig);
-
-    clientRef.current = vClient;
-    setDemoMode(true);
-    setConnected(false);
-    setStats({ ok: 0, err: 0, lastLatencyMs: 0 });
-    setHistory([]);
-    setMonitor(null);
-    setDeviceValues({});
-    setMonitorSliderValues({});
-    setCurrentRangeDrafts({});
-    setLastSyncedAt(null);
-    setSlaveId(1);
-
-    if (vClient && nextConfig.wiring.usbAdapter) {
-      try {
-        await vClient.connect({ baudRate });
-        setConnected(true);
-        await handleReadAllParams(mode, 1, vClient);
-        pollingActiveRef.current = true;
-        setPolling(true);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setErrorBanner(msg);
-      }
-    }
-  };
-
   const exitDemoMode = async () => {
+    if (!serialSupported) {
+      setErrorBanner(t('demo.exitBlockedUnsupported'));
+      return;
+    }
+
     stopPolling();
     clearMonitorSliderTimers();
     setErrorBanner(null);
@@ -591,6 +639,7 @@ export default function App() {
     setErrorBanner(null);
     setParamFeedback(null);
     vClient.resetDevice();
+    syncLatchedShorts();
     setSlaveId(1);
     setHistory([]);
     if (vClient.connected && demoConfig.wiring.power && demoConfig.wiring.rs485) {
@@ -647,6 +696,7 @@ export default function App() {
       recordMonitorSnapshot(snapshot);
       setStats((s) => ({ ok: s.ok + 1, err: s.err, lastLatencyMs: latency }));
       setErrorBanner(null);
+      if (demoMode) syncLatchedShorts();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setStats((s) => ({ ...s, err: s.err + 1 }));
@@ -798,6 +848,7 @@ export default function App() {
       setMonitor(snapshot);
       recordMonitorSnapshot(snapshot);
       setParamFeedback(t('params.feedbackReadAll', { count: regs.length }));
+      if (demoMode) syncLatchedShorts();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorBanner(t('params.errReadAllFailed', { msg }));
@@ -806,10 +857,21 @@ export default function App() {
     }
   };
 
-  // Auto-connect and start polling when opened via ?demo=1 or #demo
+  // Auto-connect and start polling when opened via ?demo=1, #demo, or unsupported browsers
   useEffect(() => {
     if (!demoMode || didAutoStartDemoRef.current) return;
     didAutoStartDemoRef.current = true;
+    if (!serialSupported && typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('demo') !== '1') {
+        url.searchParams.set('demo', '1');
+        window.history.replaceState(
+          null,
+          '',
+          url.pathname + url.search + url.hash
+        );
+      }
+    }
     const vClient = virtualClientRef.current;
     if (!vClient) return;
     vClient.updateConfig(demoConfig);
@@ -1172,12 +1234,37 @@ export default function App() {
           isError: true,
         }
       : null;
+  const isGroupBOff =
+    mode === 'dual' && deviceValues[0x0018] === 0 && monitor?.statusB === 0;
   const statusBInfo =
     monitor?.statusB !== undefined
-      ? statusMap[monitor.statusB] ?? {
-          label: t('conn.statusUnknown', { code: monitor.statusB }),
-          isError: true,
-        }
+      ? isGroupBOff
+        ? { label: t('monitor.statusOff'), isError: false, isOff: true }
+        : {
+            ...(statusMap[monitor.statusB] ?? {
+              label: t('conn.statusUnknown', { code: monitor.statusB }),
+              isError: true,
+            }),
+            isOff: false,
+          }
+      : null;
+
+  const analogA = formatMonitorAnalogValue(
+    mode,
+    'A',
+    deviceValues,
+    monitor?.signalAPercent,
+    monitor?.statusA
+  );
+  const analogB =
+    mode === 'dual'
+      ? formatMonitorAnalogValue(
+          mode,
+          'B',
+          deviceValues,
+          monitor?.signalBPercent,
+          monitor?.statusB
+        )
       : null;
 
   const sourceA = getLocalizedChannelSignalSource(mode, 'A', deviceValues, locale);
@@ -1498,6 +1585,7 @@ export default function App() {
             connected={connected}
             config={demoConfig}
             deviceValues={deviceValues}
+            latchedShorts={latchedShorts}
             onChangeConfig={setDemoConfig}
             onResetDevice={() => void handleResetDemoDevice()}
             onExitDemo={() => void exitDemoMode()}
@@ -1592,17 +1680,6 @@ export default function App() {
                   >
                     <PlugZap className="w-3.5 h-3.5" />
                     {t('conn.disconnectBtn')}
-                  </button>
-                )}
-
-                {!demoMode && (
-                  <button
-                    type="button"
-                    onClick={() => void enterDemoMode()}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition cursor-pointer"
-                  >
-                    <Cpu className="w-3.5 h-3.5" />
-                    {t('demo.enterBtn')}
                   </button>
                 )}
               </div>
@@ -1746,9 +1823,14 @@ export default function App() {
                     <div className="text-xs text-slate-400">
                       {t('monitor.inputSignal', { addr: '0001H' })}
                     </div>
-                    <div className="text-2xl font-mono font-bold text-white mt-1">
-                      {monitor ? monitor.signalAPercent.toFixed(1) : '----'}
-                      <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                    <div className="text-2xl font-mono font-bold text-white mt-1 flex items-baseline flex-wrap gap-x-1">
+                      <span>{monitor ? monitor.signalAPercent.toFixed(1) : '----'}</span>
+                      <span className="text-sm font-normal text-slate-400">%</span>
+                      {analogA && (
+                        <span className="text-sm font-normal text-sky-300 ml-1">
+                          {analogA}
+                        </span>
+                      )}
                     </div>
                     <Sparkline
                       points={signalAPoints}
@@ -1779,6 +1861,8 @@ export default function App() {
                         className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                           statusBInfo.isError
                             ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                            : statusBInfo.isOff
+                            ? 'bg-slate-800/90 text-slate-400 border border-slate-700'
                             : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                         }`}
                       >
@@ -1832,11 +1916,18 @@ export default function App() {
                       <div className="text-xs text-slate-400">
                         {t('monitor.inputSignal', { addr: '0004H' })}
                       </div>
-                      <div className="text-2xl font-mono font-bold text-white mt-1">
-                        {monitor?.signalBPercent !== undefined
-                          ? monitor.signalBPercent.toFixed(1)
-                          : '----'}
-                        <span className="text-sm font-normal text-slate-400 ml-1">%</span>
+                      <div className="text-2xl font-mono font-bold text-white mt-1 flex items-baseline flex-wrap gap-x-1">
+                        <span>
+                          {monitor?.signalBPercent !== undefined
+                            ? monitor.signalBPercent.toFixed(1)
+                            : '----'}
+                        </span>
+                        <span className="text-sm font-normal text-slate-400">%</span>
+                        {analogB && (
+                          <span className="text-sm font-normal text-indigo-300 ml-1">
+                            {analogB}
+                          </span>
+                        )}
                       </div>
                       <Sparkline
                         points={signalBPoints}
@@ -2409,16 +2500,19 @@ export default function App() {
               </span>
               {statusAInfo && (
                 <span
+                  title={statusAInfo.label}
                   className={`inline-flex items-center gap-1 text-[11px] font-medium ${
                     statusAInfo.isError ? 'text-rose-400' : 'text-emerald-400'
                   }`}
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       statusAInfo.isError ? 'bg-rose-400' : 'bg-emerald-400'
                     }`}
                   />
-                  {statusAInfo.label}
+                  <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                    {statusAInfo.label}
+                  </span>
                 </span>
               )}
             </div>
@@ -2445,16 +2539,27 @@ export default function App() {
                 </span>
                 {statusBInfo && (
                   <span
+                    title={statusBInfo.label}
                     className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                      statusBInfo.isError ? 'text-rose-400' : 'text-emerald-400'
+                      statusBInfo.isError
+                        ? 'text-rose-400'
+                        : statusBInfo.isOff
+                        ? 'text-slate-400'
+                        : 'text-emerald-400'
                     }`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        statusBInfo.isError ? 'bg-rose-400' : 'bg-emerald-400'
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        statusBInfo.isError
+                          ? 'bg-rose-400'
+                          : statusBInfo.isOff
+                          ? 'bg-slate-500'
+                          : 'bg-emerald-400'
                       }`}
                     />
-                    {statusBInfo.label}
+                    <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                      {statusBInfo.label}
+                    </span>
                   </span>
                 )}
               </div>
