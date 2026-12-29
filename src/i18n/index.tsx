@@ -43,7 +43,7 @@ function detectInitialLocale(): Locale {
   if (navLang.startsWith('en')) {
     return 'en';
   }
-  return 'zh-TW';
+  return 'en';
 }
 
 export function translate(
