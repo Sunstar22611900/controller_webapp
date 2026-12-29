@@ -377,6 +377,7 @@ export default function App() {
       pollTimerRef.current = null;
     }
     setPolling(false);
+    setMonitor(null);
   }, []);
 
   const syncLatchedShorts = useCallback(() => {
@@ -691,9 +692,11 @@ export default function App() {
     try {
       const regs = await client.readHoldingRegisters(slaveId, 0x0000, quantity, 600, 1);
       const latency = Math.round(performance.now() - t0);
-      const snapshot = parseMonitorRegisters(mode, regs);
-      setMonitor(snapshot);
-      recordMonitorSnapshot(snapshot);
+      if (pollingActiveRef.current) {
+        const snapshot = parseMonitorRegisters(mode, regs);
+        setMonitor(snapshot);
+        recordMonitorSnapshot(snapshot);
+      }
       setStats((s) => ({ ok: s.ok + 1, err: s.err, lastLatencyMs: latency }));
       setErrorBanner(null);
       if (demoMode) syncLatchedShorts();
@@ -841,12 +844,6 @@ export default function App() {
       });
       setDeviceValues(nextValues);
       setLastSyncedAt(formatTimeWithMs());
-      const snapshot = parseMonitorRegisters(
-        overrideMode,
-        regs.slice(0, overrideMode === 'dual' ? 6 : 3)
-      );
-      setMonitor(snapshot);
-      recordMonitorSnapshot(snapshot);
       setParamFeedback(t('params.feedbackReadAll', { count: regs.length }));
       if (demoMode) syncLatchedShorts();
     } catch (err) {
@@ -1024,12 +1021,6 @@ export default function App() {
       });
       setDeviceValues(nextValues);
       setLastSyncedAt(formatTimeWithMs());
-      const snapshot = parseMonitorRegisters(
-        mode,
-        regs.slice(0, mode === 'dual' ? 6 : 3)
-      );
-      setMonitor(snapshot);
-      recordMonitorSnapshot(snapshot);
 
       const powerNotice = hasPowerCycleSetting
         ? t('params.powerNoticeBatch')
@@ -1135,12 +1126,6 @@ export default function App() {
       });
       setDeviceValues(nextValues);
       setLastSyncedAt(formatTimeWithMs());
-      const snapshot = parseMonitorRegisters(
-        targetMode,
-        regs.slice(0, targetMode === 'dual' ? 6 : 3)
-      );
-      setMonitor(snapshot);
-      recordMonitorSnapshot(snapshot);
       return nextValues;
     } finally {
       setIsReadingAll(false);
@@ -1226,23 +1211,26 @@ export default function App() {
     ? undefined
     : getLocalizedRegisterDefinition(mode, parsedWriteAddr, locale);
 
+  const activeMonitor = polling ? monitor : null;
   const statusMap = getLocalizedStatusMap(locale);
   const statusAInfo =
-    monitor !== null
-      ? statusMap[monitor.statusA] ?? {
-          label: t('conn.statusUnknown', { code: monitor.statusA }),
+    activeMonitor !== null
+      ? statusMap[activeMonitor.statusA] ?? {
+          label: t('conn.statusUnknown', { code: activeMonitor.statusA }),
           isError: true,
         }
       : null;
   const isGroupBOff =
-    mode === 'dual' && deviceValues[0x0018] === 0 && monitor?.statusB === 0;
+    mode === 'dual' &&
+    deviceValues[0x0018] === 0 &&
+    activeMonitor?.statusB === 0;
   const statusBInfo =
-    monitor?.statusB !== undefined
+    activeMonitor?.statusB !== undefined
       ? isGroupBOff
         ? { label: t('monitor.statusOff'), isError: false, isOff: true }
         : {
-            ...(statusMap[monitor.statusB] ?? {
-              label: t('conn.statusUnknown', { code: monitor.statusB }),
+            ...(statusMap[activeMonitor.statusB] ?? {
+              label: t('conn.statusUnknown', { code: activeMonitor.statusB }),
               isError: true,
             }),
             isOff: false,
@@ -1253,8 +1241,8 @@ export default function App() {
     mode,
     'A',
     deviceValues,
-    monitor?.signalAPercent,
-    monitor?.statusA
+    activeMonitor?.signalAPercent,
+    activeMonitor?.statusA
   );
   const analogB =
     mode === 'dual'
@@ -1262,8 +1250,8 @@ export default function App() {
           mode,
           'B',
           deviceValues,
-          monitor?.signalBPercent,
-          monitor?.statusB
+          activeMonitor?.signalBPercent,
+          activeMonitor?.statusB
         )
       : null;
 
@@ -1802,7 +1790,7 @@ export default function App() {
                       {t('monitor.outputCurrent', { addr: '0000H' })}
                     </div>
                     <div className="text-2xl font-mono font-bold text-white mt-1">
-                      {monitor ? `${monitor.currentAMa}` : '----'}
+                      {activeMonitor ? `${activeMonitor.currentAMa}` : '----'}
                       <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
                     </div>
                     <Sparkline
@@ -1824,7 +1812,7 @@ export default function App() {
                       {t('monitor.inputSignal', { addr: '0001H' })}
                     </div>
                     <div className="text-2xl font-mono font-bold text-white mt-1 flex items-baseline flex-wrap gap-x-1">
-                      <span>{monitor ? monitor.signalAPercent.toFixed(1) : '----'}</span>
+                      <span>{activeMonitor ? activeMonitor.signalAPercent.toFixed(1) : '----'}</span>
                       <span className="text-sm font-normal text-slate-400">%</span>
                       {analogA && (
                         <span className="text-sm font-normal text-sky-300 ml-1">
@@ -1843,7 +1831,7 @@ export default function App() {
                       gradientId="spark-signal-a"
                     />
                   </div>
-                  {renderMonitorSignalFooter(sourceA, monitor?.signalAPercent, 'sky')}
+                  {renderMonitorSignalFooter(sourceA, activeMonitor?.signalAPercent, 'sky')}
                 </div>
               </div>
             </div>
@@ -1895,7 +1883,7 @@ export default function App() {
                         {t('monitor.outputCurrent', { addr: '0003H' })}
                       </div>
                       <div className="text-2xl font-mono font-bold text-white mt-1">
-                        {monitor?.currentBMa !== undefined ? `${monitor.currentBMa}` : '----'}
+                        {activeMonitor?.currentBMa !== undefined ? `${activeMonitor.currentBMa}` : '----'}
                         <span className="text-sm font-normal text-slate-400 ml-1">mA</span>
                       </div>
                       <Sparkline
@@ -1918,8 +1906,8 @@ export default function App() {
                       </div>
                       <div className="text-2xl font-mono font-bold text-white mt-1 flex items-baseline flex-wrap gap-x-1">
                         <span>
-                          {monitor?.signalBPercent !== undefined
-                            ? monitor.signalBPercent.toFixed(1)
+                          {activeMonitor?.signalBPercent !== undefined
+                            ? activeMonitor.signalBPercent.toFixed(1)
                             : '----'}
                         </span>
                         <span className="text-sm font-normal text-slate-400">%</span>
@@ -1941,7 +1929,7 @@ export default function App() {
                       />
                     </div>
                     {sourceB &&
-                      renderMonitorSignalFooter(sourceB, monitor?.signalBPercent, 'indigo')}
+                      renderMonitorSignalFooter(sourceB, activeMonitor?.signalBPercent, 'indigo')}
                   </div>
                 </div>
               </div>
@@ -1963,8 +1951,8 @@ export default function App() {
                 {t('monitor.statsLatency')}{' '}
                 <strong className="text-sky-400 font-mono">{stats.lastLatencyMs} ms</strong>
               </span>
-              {monitor && (
-                <span>{t('monitor.lastUpdated', { time: monitor.updatedAt })}</span>
+              {activeMonitor && (
+                <span>{t('monitor.lastUpdated', { time: activeMonitor.updatedAt })}</span>
               )}
             </div>
 
@@ -2489,14 +2477,14 @@ export default function App() {
                   : t('sticky.singleShort')}
               </span>
               <span className="font-mono font-bold text-white">
-                {monitor ? `${monitor.currentAMa}` : '----'}
+                {activeMonitor ? `${activeMonitor.currentAMa}` : '----'}
                 <span className="text-[11px] font-normal text-slate-400 ml-0.5">
                   mA
                 </span>
               </span>
               <span className="text-slate-600">·</span>
               <span className="font-mono font-semibold text-sky-300">
-                {monitor ? `${monitor.signalAPercent.toFixed(1)}%` : '--%'}
+                {activeMonitor ? `${activeMonitor.signalAPercent.toFixed(1)}%` : '--%'}
               </span>
               {statusAInfo && (
                 <span
@@ -2524,8 +2512,8 @@ export default function App() {
                   {t('sticky.groupBShort')}
                 </span>
                 <span className="font-mono font-bold text-white">
-                  {monitor?.currentBMa !== undefined
-                    ? `${monitor.currentBMa}`
+                  {activeMonitor?.currentBMa !== undefined
+                    ? `${activeMonitor.currentBMa}`
                     : '----'}
                   <span className="text-[11px] font-normal text-slate-400 ml-0.5">
                     mA
@@ -2533,8 +2521,8 @@ export default function App() {
                 </span>
                 <span className="text-slate-600">·</span>
                 <span className="font-mono font-semibold text-indigo-300">
-                  {monitor?.signalBPercent !== undefined
-                    ? `${monitor.signalBPercent.toFixed(1)}%`
+                  {activeMonitor?.signalBPercent !== undefined
+                    ? `${activeMonitor.signalBPercent.toFixed(1)}%`
                     : '--%'}
                 </span>
                 {statusBInfo && (
