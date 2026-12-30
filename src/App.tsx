@@ -145,6 +145,25 @@ function isInitialDemoUrl(): boolean {
   return params.get('demo') === '1' || window.location.hash === '#demo';
 }
 
+function getInitialModeFromUrl(): ControllerMode | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search)
+    .get('mode')
+    ?.trim()
+    .toLowerCase();
+  if (raw === '1' || raw === 'single') return 'single';
+  if (raw === '2' || raw === 'dual') return 'dual';
+  return null;
+}
+
+function syncModeQueryParamIfPresent(nextMode: ControllerMode): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('mode')) return;
+  url.searchParams.set('mode', nextMode === 'dual' ? '2' : '1');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
 function formatMonitorAnalogValue(
   mode: ControllerMode,
   channel: 'A' | 'B',
@@ -260,12 +279,15 @@ export default function App() {
   }, [theme]);
 
   // Connection state
+  const [initialMode] = useState<ControllerMode>(
+    () => getInitialModeFromUrl() ?? initialPrefs.mode
+  );
   const [demoMode, setDemoMode] = useState<boolean>(
     () => isInitialDemoUrl() || !serialSupported
   );
-  const [mode, setMode] = useState<ControllerMode>(initialPrefs.mode);
+  const [mode, setMode] = useState<ControllerMode>(initialMode);
   const [demoConfig, setDemoConfig] = useState<DemoSimConfig>(() =>
-    createDefaultDemoSimConfig(initialPrefs.mode)
+    createDefaultDemoSimConfig(initialMode)
   );
   const [latchedShorts, setLatchedShorts] = useState<{
     a: boolean;
@@ -327,7 +349,7 @@ export default function App() {
   // Manual 0x06 Write state
   const [selectedPresetIdx, setSelectedPresetIdx] = useState<string>('');
   const [writeAddrHex, setWriteAddrHex] = useState<string>(
-    initialPrefs.mode === 'dual' ? '0009' : '0006'
+    initialMode === 'dual' ? '0009' : '0006'
   );
   const [writeValue, setWriteValue] = useState<string>('0');
   const [writeFeedback, setWriteFeedback] = useState<string | null>(null);
@@ -579,6 +601,7 @@ export default function App() {
   const handleModeChange = (nextMode: ControllerMode) => {
     clearMonitorSliderTimers();
     setMode(nextMode);
+    syncModeQueryParamIfPresent(nextMode);
     setDemoConfig((prev) => ({ ...prev, mode: nextMode }));
     setSelectedPresetIdx('');
     setWriteAddrHex(nextMode === 'dual' ? '0009' : '0006');
@@ -1112,6 +1135,7 @@ export default function App() {
 
     setErrorBanner(null);
     setMode(targetMode);
+    syncModeQueryParamIfPresent(targetMode);
     setDemoConfig((prev) => ({ ...prev, mode: targetMode }));
     if (demoMode) {
       virtualClientRef.current?.updateConfig({ ...demoConfig, mode: targetMode });
