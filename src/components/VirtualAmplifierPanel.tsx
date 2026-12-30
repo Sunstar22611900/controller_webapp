@@ -419,6 +419,9 @@ export default function VirtualAmplifierPanel({
     (snapshot?.ramRegs[0x0018] ?? deviceValues[0x0018]) === 0;
   const singleInputSel =
     snapshot?.ramRegs[0x0003] ?? deviceValues[0x0003] ?? 0;
+  const singlePeaEnabled =
+    mode === 'single' &&
+    (snapshot?.ramRegs[0x0004] ?? deviceValues[0x0004] ?? 0) === 1;
 
   const wiringPills: WiringPillConfig[] = useMemo(
     () =>
@@ -514,6 +517,16 @@ export default function VirtualAmplifierPanel({
               colorHex: '#14b8a6',
             },
             {
+              key: 'enableSignal',
+              pillLabel: t('demo.pillEn'),
+              title: t('demo.wireEnTitle'),
+              missingHint: singlePeaEnabled
+                ? t('demo.wireEnMissingActive')
+                : t('demo.wireEnMissingIdle'),
+              severity: singlePeaEnabled ? 'warn' : 'muted',
+              colorHex: '#a855f7',
+            },
+            {
               key: 'rs485',
               pillLabel: t('demo.pillRs485'),
               title: t('demo.wireRs485Title'),
@@ -522,7 +535,7 @@ export default function VirtualAmplifierPanel({
               colorHex: '#f59e0b',
             },
           ],
-    [mode, dualBNoOutput, sig1IsCurrent, sig2IsCurrent, singleInputSel, t]
+    [mode, dualBNoOutput, sig1IsCurrent, sig2IsCurrent, singleInputSel, singlePeaEnabled, t]
   );
 
   const nowMs = Date.now();
@@ -650,7 +663,7 @@ export default function VirtualAmplifierPanel({
     const isFlashing = holdFlashBtn === btn;
     const activeHold =
       holdIndicator?.button === btn ? holdIndicator.progress : 0;
-    const circumference = 2 * Math.PI * 24;
+    const circumference = 2 * Math.PI * 27;
     const dashOffset = circumference * (1 - activeHold);
 
     return (
@@ -674,13 +687,13 @@ export default function VirtualAmplifierPanel({
       >
         {activeHold > 0 && (
           <svg
-            viewBox="0 0 56 56"
-            className="absolute -inset-1 w-16 h-16 -rotate-90 pointer-events-none"
+            viewBox="0 0 64 64"
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 -rotate-90 pointer-events-none"
           >
             <circle
-              cx={28}
-              cy={28}
-              r={24}
+              cx={32}
+              cy={32}
+              r={27}
               fill="none"
               stroke="#38bdf8"
               strokeWidth={3}
@@ -908,7 +921,7 @@ export default function VirtualAmplifierPanel({
                 <text x={216} y={16} textAnchor="middle" className="fill-emerald-400 text-[10px] font-mono">Vi+</text>
                 <text x={264} y={16} textAnchor="middle" className="fill-slate-400 text-[9px] font-mono">Vi-/Ii-</text>
                 <text x={312} y={16} textAnchor="middle" className="fill-teal-400 text-[10px] font-mono">Ii+</text>
-                <text x={360} y={16} textAnchor="middle" className="fill-slate-500 text-[9px] font-mono">EN</text>
+                <text x={360} y={16} textAnchor="middle" className="fill-purple-400 text-[9px] font-mono font-semibold">EN</text>
                 <text x={408} y={16} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">Vref</text>
                 <text x={480} y={16} textAnchor="middle" className="fill-amber-400 text-[10px] font-semibold font-mono">RS485</text>
                 <text x={456} y={32} textAnchor="middle" className="fill-slate-400 text-[9px] font-mono">D+</text>
@@ -921,19 +934,54 @@ export default function VirtualAmplifierPanel({
             {pinCenters.map((cx, idx) => {
               const pinNum = idx + 1;
               let wireKey: keyof DemoWiringState | null = null;
-              if (pinNum <= 2) wireKey = 'power';
-              else if (pinNum <= 4) wireKey = mode === 'dual' ? 'coilA' : 'coil';
-              else if (pinNum <= 6 && mode === 'dual') wireKey = 'coilB';
-              else if (pinNum === 5 && mode === 'single') wireKey = 'voltageSignal';
-              else if (pinNum === 7) wireKey = mode === 'dual' ? 'signal1' : 'currentSignal';
-              else if (pinNum === 8 && mode === 'dual') wireKey = 'signal2';
-              else if (pinNum >= 10) wireKey = 'rs485';
+              let isWired = false;
+              let isAlert = false;
 
-              const isWired = wireKey ? wiring[wireKey] : false;
-              const isAlert =
-                wireKey &&
-                !isWired &&
-                !(mode === 'dual' && wireKey === 'coilB' && dualBNoOutput);
+              if (pinNum <= 2) {
+                wireKey = 'power';
+                isWired = wiring.power;
+                isAlert = !isWired;
+              } else if (pinNum <= 4) {
+                wireKey = mode === 'dual' ? 'coilA' : 'coil';
+                isWired = wiring[wireKey];
+                isAlert = !isWired;
+              } else if (pinNum >= 10) {
+                wireKey = 'rs485';
+                isWired = wiring.rs485;
+                isAlert = !isWired;
+              } else if (mode === 'dual') {
+                if (pinNum <= 6) wireKey = 'coilB';
+                else if (pinNum === 7) wireKey = 'signal1';
+                else if (pinNum === 8) wireKey = 'signal2';
+                isWired = wireKey ? wiring[wireKey] : false;
+                isAlert = Boolean(
+                  wireKey && !isWired && !(wireKey === 'coilB' && dualBNoOutput)
+                );
+              } else {
+                if (pinNum === 5) {
+                  wireKey = 'voltageSignal';
+                  isWired = wiring.voltageSignal;
+                  isAlert =
+                    (singleInputSel === 0 || singleInputSel === 1) &&
+                    !wiring.voltageSignal;
+                } else if (pinNum === 6) {
+                  wireKey =
+                    singleInputSel === 2 ? 'currentSignal' : 'voltageSignal';
+                  isWired = wiring.voltageSignal || wiring.currentSignal;
+                  isAlert =
+                    ((singleInputSel === 0 || singleInputSel === 1) &&
+                      !wiring.voltageSignal) ||
+                    (singleInputSel === 2 && !wiring.currentSignal);
+                } else if (pinNum === 7) {
+                  wireKey = 'currentSignal';
+                  isWired = wiring.currentSignal;
+                  isAlert = singleInputSel === 2 && !wiring.currentSignal;
+                } else if (pinNum === 8) {
+                  wireKey = 'enableSignal';
+                  isWired = wiring.enableSignal;
+                  isAlert = singlePeaEnabled && !wiring.enableSignal;
+                }
+              }
 
               return (
                 <g
@@ -999,8 +1047,125 @@ export default function VirtualAmplifierPanel({
               <>
                 {renderTerminalWire(2, 'coil', '#38bdf8')}
                 {renderTerminalWire(3, 'coil', '#0284c7')}
+                {/* Voltage signal pair (Pin 5 Vi+ & Pin 6 left Vi-) */}
                 {renderTerminalWire(4, 'voltageSignal', '#10b981')}
+                <g
+                  onClick={() => toggleWire('voltageSignal')}
+                  className="cursor-pointer"
+                >
+                  {wiring.voltageSignal ? (
+                    <line
+                      x1={pinCenters[5] - 6}
+                      y1={84}
+                      x2={pinCenters[5] - 6}
+                      y2={116}
+                      stroke="#059669"
+                      strokeWidth={3.5}
+                      strokeLinecap="round"
+                    />
+                  ) : (
+                    <line
+                      x1={pinCenters[5] - 6}
+                      y1={84}
+                      x2={pinCenters[5] - 6}
+                      y2={116}
+                      stroke="currentColor"
+                      className="text-rose-500/70"
+                      strokeWidth={2}
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                </g>
+                {/* Current signal pair (Pin 7 Ii+ & Pin 6 right Ii-) */}
                 {renderTerminalWire(6, 'currentSignal', '#14b8a6')}
+                <g
+                  onClick={() => toggleWire('currentSignal')}
+                  className="cursor-pointer"
+                >
+                  {wiring.currentSignal ? (
+                    <line
+                      x1={pinCenters[5] + 6}
+                      y1={84}
+                      x2={pinCenters[5] + 6}
+                      y2={116}
+                      stroke="#0d9488"
+                      strokeWidth={3.5}
+                      strokeLinecap="round"
+                    />
+                  ) : (
+                    <line
+                      x1={pinCenters[5] + 6}
+                      y1={84}
+                      x2={pinCenters[5] + 6}
+                      y2={116}
+                      stroke="currentColor"
+                      className="text-rose-500/70"
+                      strokeWidth={2}
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                </g>
+                {/* Pin 8 External Enable EN -> GND */}
+                <g
+                  onClick={() => toggleWire('enableSignal')}
+                  className="cursor-pointer"
+                >
+                  {wiring.enableSignal ? (
+                    <>
+                      <line
+                        x1={pinCenters[7]}
+                        y1={84}
+                        x2={pinCenters[7]}
+                        y2={106}
+                        stroke="#a855f7"
+                        strokeWidth={3.5}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={pinCenters[7] - 8}
+                        y1={106}
+                        x2={pinCenters[7] + 8}
+                        y2={106}
+                        stroke="#a855f7"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={pinCenters[7] - 5}
+                        y1={111}
+                        x2={pinCenters[7] + 5}
+                        y2={111}
+                        stroke="#a855f7"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={pinCenters[7] - 2}
+                        y1={116}
+                        x2={pinCenters[7] + 2}
+                        y2={116}
+                        stroke="#a855f7"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                    </>
+                  ) : (
+                    <line
+                      x1={pinCenters[7]}
+                      y1={84}
+                      x2={pinCenters[7]}
+                      y2={116}
+                      stroke="currentColor"
+                      className={
+                        singlePeaEnabled
+                          ? 'text-amber-400/80'
+                          : 'text-slate-600'
+                      }
+                      strokeWidth={2}
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                </g>
               </>
             )}
 

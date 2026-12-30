@@ -870,7 +870,7 @@ export default function App() {
     }
   };
 
-  // Auto-connect and start polling when opened via ?demo=1, #demo, or unsupported browsers
+  // Initialize virtual simulator without auto-connecting or auto-polling
   useEffect(() => {
     if (!demoMode || didAutoStartDemoRef.current) return;
     didAutoStartDemoRef.current = true;
@@ -889,18 +889,6 @@ export default function App() {
     if (!vClient) return;
     vClient.updateConfig(demoConfig);
     clientRef.current = vClient;
-    void (async () => {
-      try {
-        await vClient.connect({ baudRate });
-        setConnected(true);
-        await handleReadAllParams(mode, 1, vClient);
-        pollingActiveRef.current = true;
-        setPolling(true);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setErrorBanner(msg);
-      }
-    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

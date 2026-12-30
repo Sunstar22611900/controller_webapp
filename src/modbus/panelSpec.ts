@@ -198,7 +198,10 @@ export interface PanelLedState {
     | 'demo.panelLedMode2'
     | 'demo.panelLedMode3'
     | 'demo.panelLedOk'
-    | 'demo.panelLedFault';
+    | 'demo.panelLedFault'
+    | 'demo.panelLedSingleOff'
+    | 'demo.panelLedEnWait'
+    | 'demo.panelLedEnActive';
 }
 
 export function computeLedState(snapshot: PanelDeviceSnapshot): PanelLedState {
@@ -220,10 +223,14 @@ export function computeLedState(snapshot: PanelDeviceSnapshot): PanelLedState {
     return { color: 'green', blink: false, labelKey: 'demo.panelLedMode2' };
   }
 
-  if ((snapshot.ramRegs[0x0002] ?? 0) !== 0) {
-    return { color: 'red', blink: true, labelKey: 'demo.panelLedFault' };
+  const peaEnabled = (snapshot.ramRegs[0x0004] ?? 0) === 1;
+  if (peaEnabled && snapshot.singleEnGrounded) {
+    return { color: 'green', blink: false, labelKey: 'demo.panelLedEnActive' };
   }
-  return { color: 'green', blink: false, labelKey: 'demo.panelLedOk' };
+  if (peaEnabled && !snapshot.singleEnGrounded) {
+    return { color: 'off', blink: false, labelKey: 'demo.panelLedEnWait' };
+  }
+  return { color: 'off', blink: false, labelKey: 'demo.panelLedSingleOff' };
 }
 
 export type PanelMenuGroup = 'general' | 'pid';

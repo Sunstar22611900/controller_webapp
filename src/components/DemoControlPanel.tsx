@@ -139,7 +139,15 @@ export default function DemoControlPanel({
   const wiringKeys: (keyof DemoWiringState)[] =
     mode === 'dual'
       ? ['power', 'coilA', 'coilB', 'signal1', 'signal2', 'rs485', 'usbAdapter']
-      : ['power', 'coil', 'voltageSignal', 'currentSignal', 'rs485', 'usbAdapter'];
+      : [
+          'power',
+          'coil',
+          'voltageSignal',
+          'currentSignal',
+          'enableSignal',
+          'rs485',
+          'usbAdapter',
+        ];
 
   const wiredCount = wiringKeys.filter((k) => wiring[k]).length;
   const totalWireCount = wiringKeys.length;

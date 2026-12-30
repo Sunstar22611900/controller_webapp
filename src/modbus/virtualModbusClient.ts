@@ -36,6 +36,8 @@ export interface DemoWiringState {
   voltageSignal: boolean;
   /** Single: Current Signal (7=I, 6=GND) */
   currentSignal: boolean;
+  /** Single: External Enable (8=EN -> GND) */
+  enableSignal: boolean;
 }
 
 export interface DemoSimConfig {
@@ -63,6 +65,7 @@ export function createDefaultDemoWiring(allConnected = true): DemoWiringState {
     coil: allConnected,
     voltageSignal: allConnected,
     currentSignal: allConnected,
+    enableSignal: allConnected,
   };
 }
 
@@ -70,8 +73,8 @@ export function createDefaultDemoSimConfig(mode: ControllerMode): DemoSimConfig 
   return {
     mode,
     wiring: createDefaultDemoWiring(true),
-    analogInput1Percent: 50,
-    analogInput2Percent: 35,
+    analogInput1Percent: 0,
+    analogInput2Percent: 0,
     coilMaxCurrentA: 1.0,
     coilMaxCurrentB: 1.0,
     waveform: 'manual',
@@ -168,6 +171,7 @@ export interface PanelDeviceSnapshot {
   activeBaudRate: number;
   hasUnsavedChanges: boolean;
   latchedShorts: { a: boolean; b: boolean; single: boolean };
+  singleEnGrounded: boolean;
 }
 
 export type VirtualDeviceChangeReason = 'panel' | 'modbus' | 'reset' | 'power';
@@ -303,6 +307,7 @@ export class VirtualModbusClient implements IModbusClient {
       activeBaudRate: this.getActiveBaudRate(),
       hasUnsavedChanges: this.computeHasUnsavedChanges(),
       latchedShorts: this.getLatchedShorts(),
+      singleEnGrounded: this.config.wiring.enableSignal,
     };
   }
 
@@ -553,6 +558,7 @@ export class VirtualModbusClient implements IModbusClient {
       rampUpRaw: number;
       rampDownRaw: number;
       deadbandPct: number;
+      outputInhibited?: boolean;
     }
   ): {
     nextCurrentFloat: number;
@@ -591,7 +597,11 @@ export class VirtualModbusClient implements IModbusClient {
     }
 
     let targetCurrent = 0;
-    if (statusReg === 0 && effectiveSignal > params.deadbandPct) {
+    if (
+      statusReg === 0 &&
+      !params.outputInhibited &&
+      effectiveSignal > params.deadbandPct
+    ) {
       const span = Math.max(1, 100 - params.deadbandPct);
       const ratio = clamp((effectiveSignal - params.deadbandPct) / span, 0, 1);
       targetCurrent =
@@ -612,14 +622,14 @@ export class VirtualModbusClient implements IModbusClient {
       nextCurrentFloat = Math.max(targetCurrent, prevCurrentFloat - maxDelta);
     }
 
-    if (statusReg !== 0) {
+    if (statusReg !== 0 || params.outputInhibited) {
       nextCurrentFloat = 0;
     } else {
       nextCurrentFloat = Math.min(nextCurrentFloat, params.coilMaxCurrentRaw);
     }
 
-    let currentReg = Math.round(nextCurrentFloat);
-    if (nextCurrentFloat > 0.5 && statusReg === 0) {
+    let currentReg = params.outputInhibited ? 0 : Math.round(nextCurrentFloat);
+    if (nextCurrentFloat > 0.5 && statusReg === 0 && !params.outputInhibited) {
       const jitter = Math.random() < 0.35 ? (Math.random() < 0.5 ? -1 : 1) : 0;
       currentReg = clamp(currentReg + jitter, 0, params.coilMaxCurrentRaw);
     }
@@ -762,6 +772,9 @@ export class VirtualModbusClient implements IModbusClient {
         rawSignal = regs[0x0006];
       }
 
+      const peaEnabled = (regs[0x0004] ?? 0) === 1;
+      const outputInhibited = peaEnabled && !wiring.enableSignal;
+
       const resS = this.advanceChannelPhysics(dt, this.currentFloatSingle, {
         enabled: true,
         coilWired: wiring.coil,
@@ -776,6 +789,7 @@ export class VirtualModbusClient implements IModbusClient {
         rampUpRaw: regs[0x000a],
         rampDownRaw: regs[0x000b],
         deadbandPct: regs[0x000d],
+        outputInhibited,
       });
       this.currentFloatSingle = resS.nextCurrentFloat;
       regs[0x0000] = resS.currentReg;
