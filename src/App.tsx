@@ -820,7 +820,14 @@ export default function App() {
 
     try {
       await client.writeSingleRegister(slaveId, addr, val, 1500);
-      if (def && !def.isFactoryReset) {
+      if (def?.isFactoryReset && val === (def.factoryResetValue ?? 5)) {
+        if (mode === 'dual' || (slaveId === 1 && baudRate === 19200)) {
+          await handleReadAllParams();
+        } else {
+          setDeviceValues({});
+          setLastSyncedAt(null);
+        }
+      } else if (def && !def.isFactoryReset) {
         setDeviceValues((prev) => ({ ...prev, [addr]: val }));
       }
       setWriteFeedback(
@@ -1077,6 +1084,9 @@ export default function App() {
       if (mode === 'dual') {
         await handleReadAllParams();
         setParamFeedback(t('params.feedbackResetDual'));
+      } else if (slaveId === 1 && baudRate === 19200) {
+        await handleReadAllParams();
+        setParamFeedback(t('params.feedbackResetSingle'));
       } else {
         setDeviceValues({});
         setLastSyncedAt(null);

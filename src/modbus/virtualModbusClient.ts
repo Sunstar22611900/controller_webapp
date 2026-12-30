@@ -99,33 +99,33 @@ function createDefaultDualRegisters(): number[] {
   // Channel A (0x000E ~ 0x0017)
   regs[0x000e] = 0; // Input: Signal 1
   regs[0x000f] = 0; // Feedback: off
-  regs[0x0010] = 150; // Max current: 1.50 A
-  regs[0x0011] = 30; // Min current: 0.30 A
-  regs[0x0012] = 10; // Ramp up: 1.0 s
-  regs[0x0013] = 10; // Ramp down: 1.0 s
+  regs[0x0010] = 100; // Max current: 1.00 A
+  regs[0x0011] = 0; // Min current: 0.00 A
+  regs[0x0012] = 1; // Ramp up: 0.1 s
+  regs[0x0013] = 1; // Ramp down: 0.1 s
   regs[0x0014] = 2; // Deadband: 2 %
-  regs[0x0015] = 35; // PWM freq: 350 Hz
-  regs[0x0016] = 25; // Dither freq: 250 Hz
-  regs[0x0017] = 10; // Dither amp: 10 %
+  regs[0x0015] = 14; // PWM freq: 140 Hz
+  regs[0x0016] = 14; // Dither freq: 140 Hz
+  regs[0x0017] = 0; // Dither amp: 0 %
 
   // Channel B (0x0018 ~ 0x0021)
   regs[0x0018] = 2; // Input: Signal 2
   regs[0x0019] = 0; // Feedback: off
-  regs[0x001a] = 150; // Max current: 1.50 A
-  regs[0x001b] = 30; // Min current: 0.30 A
-  regs[0x001c] = 10; // Ramp up: 1.0 s
-  regs[0x001d] = 10; // Ramp down: 1.0 s
+  regs[0x001a] = 100; // Max current: 1.00 A
+  regs[0x001b] = 0; // Min current: 0.00 A
+  regs[0x001c] = 1; // Ramp up: 0.1 s
+  regs[0x001d] = 1; // Ramp down: 0.1 s
   regs[0x001e] = 2; // Deadband: 2 %
-  regs[0x001f] = 35; // PWM freq: 350 Hz
-  regs[0x0020] = 25; // Dither freq: 250 Hz
-  regs[0x0021] = 10; // Dither amp: 10 %
+  regs[0x001f] = 14; // PWM freq: 140 Hz
+  regs[0x0020] = 14; // Dither freq: 140 Hz
+  regs[0x0021] = 0; // Dither amp: 0 %
 
   // PID (0x0022 ~ 0x0027)
-  regs[0x0022] = 100;
-  regs[0x0023] = 50;
+  regs[0x0022] = 0;
+  regs[0x0023] = 0;
   regs[0x0024] = 0;
-  regs[0x0025] = 100;
-  regs[0x0026] = 50;
+  regs[0x0025] = 0;
+  regs[0x0026] = 0;
   regs[0x0027] = 0;
   return regs;
 }
@@ -137,11 +137,11 @@ function createDefaultSingleRegisters(): number[] {
   regs[0x0005] = 0; // Panel display: current
   regs[0x0006] = 0; // RS485 control
   regs[0x0007] = 0; // Factory reset
-  regs[0x0008] = 150; // Max current: 1.50 A
-  regs[0x0009] = 30; // Min current: 0.30 A
-  regs[0x000a] = 10; // Ramp up: 1.0 s
-  regs[0x000b] = 10; // Ramp down: 1.0 s
-  regs[0x000c] = 25; // Dither freq: 250 Hz
+  regs[0x0008] = 100; // Max current: 1.00 A
+  regs[0x0009] = 0; // Min current: 0.00 A
+  regs[0x000a] = 1; // Ramp up: 0.1 s
+  regs[0x000b] = 1; // Ramp down: 0.1 s
+  regs[0x000c] = 14; // Dither freq: 140 Hz
   regs[0x000d] = 2; // Deadband: 2 %
   return regs;
 }
