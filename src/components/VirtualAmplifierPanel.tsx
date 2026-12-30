@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   AlertTriangle,
+  Cable,
   CheckCircle2,
   Cpu,
   Save,
@@ -48,6 +49,7 @@ interface VirtualAmplifierPanelProps {
   onChangeConfig: (
     updater: DemoSimConfig | ((prev: DemoSimConfig) => DemoSimConfig)
   ) => void;
+  onSetAllWiring: (allConnected: boolean) => void;
 }
 
 type PanelButtonId = 'DOWN' | 'UP' | 'SET';
@@ -129,6 +131,7 @@ export default function VirtualAmplifierPanel({
   deviceValues,
   virtualClient,
   onChangeConfig,
+  onSetAllWiring,
 }: VirtualAmplifierPanelProps) {
   const { locale, t } = useI18n();
   const { wiring } = config;
@@ -695,7 +698,34 @@ export default function VirtualAmplifierPanel({
   return (
     <div className="space-y-3">
       {/* Card 1: Visual Amplifier Front Panel & 11-Pin Terminal Block */}
-      <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-3">
+      <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
+        {/* Card Header matching right-hand panel */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+          <div className="flex items-center gap-2">
+            <Cable className="w-4 h-4 text-amber-400 shrink-0" />
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+              {t('demo.wiringTitle')}
+            </h3>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSetAllWiring(true)}
+              className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition cursor-pointer"
+            >
+              {t('demo.wireAllBtn')}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllWiring(false)}
+              className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition cursor-pointer"
+            >
+              {t('demo.unwireAllBtn')}
+            </button>
+          </div>
+        </div>
+
         {/* Top Row: 7-Segment Display centered above UP button, circular LED slightly to the right */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-2">
           <div aria-hidden="true" />
@@ -1025,9 +1055,9 @@ export default function VirtualAmplifierPanel({
             toggleWire('usbAdapter');
           }
         }}
-        className={`rounded-xl border p-3 transition cursor-pointer select-none ${
+        className={`rounded-lg border p-3 transition cursor-pointer select-none ${
           wiring.usbAdapter
-            ? 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+            ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
             : 'bg-rose-500/10 border-rose-500/45 hover:border-rose-500/70'
         }`}
       >

@@ -342,42 +342,15 @@ export default function DemoControlPanel({
       {expanded && (
         <div className="p-4 grid lg:grid-cols-2 gap-4">
           {/* Left: Visual Amplifier Front Panel + Terminal Wiring + USB-RS485 Card */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Cable className="w-4 h-4 text-amber-400 shrink-0" />
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-                  {t('demo.wiringTitle')}
-                </h3>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setAllWiring(true)}
-                  className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition cursor-pointer"
-                >
-                  {t('demo.wireAllBtn')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAllWiring(false)}
-                  className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition cursor-pointer"
-                >
-                  {t('demo.unwireAllBtn')}
-                </button>
-              </div>
-            </div>
-
-            <VirtualAmplifierPanel
-              mode={mode}
-              connected={connected}
-              config={config}
-              deviceValues={deviceValues}
-              virtualClient={virtualClient}
-              onChangeConfig={onChangeConfig}
-            />
-          </div>
+          <VirtualAmplifierPanel
+            mode={mode}
+            connected={connected}
+            config={config}
+            deviceValues={deviceValues}
+            virtualClient={virtualClient}
+            onChangeConfig={onChangeConfig}
+            onSetAllWiring={setAllWiring}
+          />
 
           {/* Right: External Analog Signals, Waveform & Fault Injection */}
           <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-4">
