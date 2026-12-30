@@ -6,7 +6,11 @@ import {
   type ModbusLogEntry,
   type SerialConnectOptions,
 } from './modbusRtuClient';
-import { type ControllerMode, getRegisterDefinition } from './registers';
+import {
+  BAUD_RATES,
+  type ControllerMode,
+  getRegisterDefinition,
+} from './registers';
 
 export type DemoWaveformMode = 'manual' | 'sine' | 'step';
 export type DemoFaultMode = 'none' | 'coilShort' | 'signalOverload';
@@ -146,6 +150,29 @@ function clamp(val: number, min: number, max: number): number {
 const STEP_WAVE_1 = [0, 25, 50, 75, 100, 50] as const;
 const STEP_WAVE_2 = [20, 80, 40, 100, 0, 60] as const;
 
+export interface SingleInternalComm {
+  slaveId: number;
+  baudCode: number;
+}
+
+export interface PanelDeviceSnapshot {
+  powered: boolean;
+  mode: ControllerMode;
+  ramRegs: readonly number[];
+  singleComm: SingleInternalComm;
+  activeSlaveId: number;
+  activeBaudRate: number;
+  hasUnsavedChanges: boolean;
+  latchedShorts: { a: boolean; b: boolean; single: boolean };
+}
+
+export type VirtualDeviceChangeReason = 'panel' | 'modbus' | 'reset' | 'power';
+
+const DEFAULT_SINGLE_COMM: SingleInternalComm = {
+  slaveId: 1,
+  baudCode: 2, // 19200
+};
+
 /**
  * In-memory Modbus RTU virtual amplifier & load simulator.
  * Implements IModbusClient so all UI, polling, curve charts, and packet logs
@@ -155,8 +182,14 @@ export class VirtualModbusClient implements IModbusClient {
   private _connected = false;
   private config: DemoSimConfig;
   private dualRegs: number[] = createDefaultDualRegisters();
+  private dualFlashRegs: number[] = createDefaultDualRegisters();
   private singleRegs: number[] = createDefaultSingleRegisters();
-  private activeSlaveId = 1;
+  private singleFlashRegs: number[] = createDefaultSingleRegisters();
+  private singleRamComm: SingleInternalComm = { ...DEFAULT_SINGLE_COMM };
+  private singleFlashComm: SingleInternalComm = { ...DEFAULT_SINGLE_COMM };
+  private dualActiveComm: SingleInternalComm = { ...DEFAULT_SINGLE_COMM };
+  private singleActiveComm: SingleInternalComm = { ...DEFAULT_SINGLE_COMM };
+  private hostBaudRate = 19200;
   private currentFloatA = 0;
   private currentFloatB = 0;
   private currentFloatSingle = 0;
@@ -166,6 +199,7 @@ export class VirtualModbusClient implements IModbusClient {
   private lastPhysicsAt = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private logSeq = 0;
+  private listeners = new Set<(reason: VirtualDeviceChangeReason) => void>();
   private onLog?: (entry: ModbusLogEntry) => void;
   private onUnexpectedDisconnect?: () => void;
 
@@ -210,10 +244,162 @@ export class VirtualModbusClient implements IModbusClient {
     };
   }
 
+  public subscribe(
+    listener: (reason: VirtualDeviceChangeReason) => void
+  ): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notifyListeners(reason: VirtualDeviceChangeReason): void {
+    this.listeners.forEach((fn) => fn(reason));
+  }
+
+  private computeHasUnsavedChanges(): boolean {
+    if (this.config.mode === 'dual') {
+      for (let i = 0x0006; i < this.dualRegs.length; i++) {
+        if (i === 0x0009 || i === 0x000a || i === 0x000d) continue;
+        if (this.dualRegs[i] !== this.dualFlashRegs[i]) return true;
+      }
+      return false;
+    }
+
+    for (let i = 0x0003; i < this.singleRegs.length; i++) {
+      if (i === 0x0006 || i === 0x0007) continue;
+      if (this.singleRegs[i] !== this.singleFlashRegs[i]) return true;
+    }
+    return (
+      this.singleRamComm.slaveId !== this.singleFlashComm.slaveId ||
+      this.singleRamComm.baudCode !== this.singleFlashComm.baudCode
+    );
+  }
+
+  private getActiveComm(): SingleInternalComm {
+    return this.config.mode === 'dual'
+      ? this.dualActiveComm
+      : this.singleActiveComm;
+  }
+
+  private getActiveBaudRate(): number {
+    return BAUD_RATES[this.getActiveComm().baudCode] ?? 19200;
+  }
+
+  public getPanelSnapshot(): PanelDeviceSnapshot {
+    if (this.config.wiring.power) {
+      this.stepPhysics(Date.now());
+    }
+    return {
+      powered: this.config.wiring.power,
+      mode: this.config.mode,
+      ramRegs: [...this.getActiveRegs()],
+      singleComm: { ...this.singleRamComm },
+      activeSlaveId: this.getActiveComm().slaveId,
+      activeBaudRate: this.getActiveBaudRate(),
+      hasUnsavedChanges: this.computeHasUnsavedChanges(),
+      latchedShorts: this.getLatchedShorts(),
+    };
+  }
+
+  public panelWriteRegister(addr: number, value: number): void {
+    const def = getRegisterDefinition(this.config.mode, addr);
+    if (!def || def.access !== 'RW' || def.isFactoryReset) return;
+    if (def.min !== undefined && value < def.min) return;
+    if (def.max !== undefined && value > def.max) return;
+
+    const regs = this.getActiveRegs();
+    const currentPairs =
+      this.config.mode === 'dual'
+        ? [
+            { maxAddr: 0x0010, minAddr: 0x0011 },
+            { maxAddr: 0x001a, minAddr: 0x001b },
+          ]
+        : [{ maxAddr: 0x0008, minAddr: 0x0009 }];
+
+    for (const pair of currentPairs) {
+      if (addr === pair.maxAddr && value < regs[pair.minAddr] + 10) return;
+      if (addr === pair.minAddr && regs[pair.maxAddr] < value + 10) return;
+    }
+
+    regs[addr] = value & 0xffff;
+    if (this.config.mode === 'dual' && addr === 0x0018 && value === 0) {
+      this.latchedShortB = false;
+    }
+    this.notifyListeners('panel');
+  }
+
+  public panelWriteSingleComm(patch: Partial<SingleInternalComm>): void {
+    if (patch.slaveId !== undefined) {
+      this.singleRamComm.slaveId = clamp(Math.round(patch.slaveId), 1, 247);
+    }
+    if (patch.baudCode !== undefined) {
+      this.singleRamComm.baudCode = clamp(Math.round(patch.baudCode), 0, 4);
+    }
+    // Single mode Adr/bdr take effect immediately without power-cycle
+    this.singleActiveComm = { ...this.singleRamComm };
+    this.notifyListeners('panel');
+  }
+
+  public panelSaveToFlash(): void {
+    if (this.config.mode === 'dual') {
+      this.dualFlashRegs = [...this.dualRegs];
+    } else {
+      this.singleFlashRegs = [...this.singleRegs];
+      this.singleFlashComm = { ...this.singleRamComm };
+    }
+    this.emitLog('INFO', '面板操作 PSA=5：已將目前參數儲存至 Flash');
+    this.notifyListeners('panel');
+  }
+
+  public panelFactoryReset(): void {
+    if (this.config.mode === 'dual') {
+      this.dualRegs = createDefaultDualRegisters();
+      this.dualFlashRegs = createDefaultDualRegisters();
+      this.currentFloatA = 0;
+      this.currentFloatB = 0;
+      this.latchedShortA = false;
+      this.latchedShortB = false;
+    } else {
+      this.singleRegs = createDefaultSingleRegisters();
+      this.singleFlashRegs = createDefaultSingleRegisters();
+      this.singleRamComm = { ...DEFAULT_SINGLE_COMM };
+      this.singleFlashComm = { ...DEFAULT_SINGLE_COMM };
+      this.singleActiveComm = { ...DEFAULT_SINGLE_COMM };
+      this.currentFloatSingle = 0;
+      this.latchedShortSingle = false;
+    }
+    this.emitLog('INFO', '面板操作 PrF=5：已恢復出廠預設值');
+    this.notifyListeners('panel');
+  }
+
+  public panelClearFaults(): boolean {
+    if (this.config.mode === 'dual') {
+      this.latchedShortA = false;
+      this.latchedShortB = false;
+    } else {
+      this.latchedShortSingle = false;
+    }
+    if (this.config.wiring.power) {
+      this.stepPhysics(Date.now());
+    }
+    this.emitLog('INFO', '面板操作 PcL=5：已嘗試清除線圈短路保護鎖存');
+    this.notifyListeners('panel');
+    const shorts = this.getLatchedShorts();
+    return this.config.mode === 'dual'
+      ? shorts.a || shorts.b
+      : shorts.single;
+  }
+
   public resetDevice(): void {
     this.dualRegs = createDefaultDualRegisters();
+    this.dualFlashRegs = createDefaultDualRegisters();
     this.singleRegs = createDefaultSingleRegisters();
-    this.activeSlaveId = 1;
+    this.singleFlashRegs = createDefaultSingleRegisters();
+    this.singleRamComm = { ...DEFAULT_SINGLE_COMM };
+    this.singleFlashComm = { ...DEFAULT_SINGLE_COMM };
+    this.dualActiveComm = { ...DEFAULT_SINGLE_COMM };
+    this.singleActiveComm = { ...DEFAULT_SINGLE_COMM };
     this.currentFloatA = 0;
     this.currentFloatB = 0;
     this.currentFloatSingle = 0;
@@ -222,6 +408,7 @@ export class VirtualModbusClient implements IModbusClient {
     this.latchedShortSingle = false;
     this.lastPhysicsAt = Date.now();
     this.emitLog('INFO', '虛擬控制器已重置為出廠預設值 (Slave ID = 1)');
+    this.notifyListeners('reset');
   }
 
   public updateConfig(nextConfig: DemoSimConfig): void {
@@ -238,18 +425,32 @@ export class VirtualModbusClient implements IModbusClient {
       this.onUnexpectedDisconnect?.();
     }
 
-    if (prevPower !== nextConfig.wiring.power) {
+    if (prevPower && !nextConfig.wiring.power) {
+      // Power OFF: discard unsaved RAM edits by reloading from Flash & clear latched shorts
+      this.dualRegs = [...this.dualFlashRegs];
+      this.singleRegs = [...this.singleFlashRegs];
+      this.singleRamComm = { ...this.singleFlashComm };
       this.latchedShortA = false;
       this.latchedShortB = false;
       this.latchedShortSingle = false;
+      this.currentFloatA = 0;
+      this.currentFloatB = 0;
+      this.currentFloatSingle = 0;
+      this.notifyListeners('power');
     }
 
     if (!prevPower && nextConfig.wiring.power) {
-      if (this.config.mode === 'dual') {
-        this.activeSlaveId = clamp(this.dualRegs[0x000b] || 1, 1, 247);
-      } else {
-        this.activeSlaveId = 1;
-      }
+      this.dualRegs = [...this.dualFlashRegs];
+      this.singleRegs = [...this.singleFlashRegs];
+      this.singleRamComm = { ...this.singleFlashComm };
+      this.latchedShortA = false;
+      this.latchedShortB = false;
+      this.latchedShortSingle = false;
+      this.dualActiveComm = {
+        slaveId: clamp(this.dualFlashRegs[0x000b] || 1, 1, 247),
+        baudCode: clamp(this.dualFlashRegs[0x000c] ?? 2, 0, 4),
+      };
+      this.singleActiveComm = { ...this.singleFlashComm };
       this.currentFloatA = 0;
       this.currentFloatB = 0;
       this.currentFloatSingle = 0;
@@ -271,6 +472,9 @@ export class VirtualModbusClient implements IModbusClient {
       } else if (nextConfig.faultA === 'coilShort' && nextConfig.wiring.coil) {
         this.latchedShortSingle = true;
       }
+      if (!prevPower) {
+        this.notifyListeners('power');
+      }
     }
   }
 
@@ -280,6 +484,7 @@ export class VirtualModbusClient implements IModbusClient {
         '找不到 USB-RS485 轉接器，請先在虛擬接線清單勾選「USB-RS485 插上電腦 USB 孔」。'
       );
     }
+    this.hostBaudRate = options.baudRate;
     this._connected = true;
     this.lastPhysicsAt = Date.now();
     this.emitLog(
@@ -475,6 +680,7 @@ export class VirtualModbusClient implements IModbusClient {
       switch (inputBSel) {
         case 0:
           bEnabled = false;
+          this.latchedShortB = false;
           break;
         case 1:
           bIs4to20 = sig1Type === 2;
@@ -536,10 +742,8 @@ export class VirtualModbusClient implements IModbusClient {
         is4to20 = true;
         signalWired = wiring.currentSignal;
         rawSignal = a1;
-      } else if (inputSel === 3) {
-        rawSignal = regs[0x0006];
       } else {
-        rawSignal = a1;
+        rawSignal = regs[0x0006];
       }
 
       const resS = this.advanceChannelPhysics(dt, this.currentFloatSingle, {
@@ -623,7 +827,7 @@ export class VirtualModbusClient implements IModbusClient {
         if (
           !this.config.wiring.power ||
           !this.config.wiring.rs485 ||
-          slaveId !== this.activeSlaveId
+          slaveId !== this.getActiveComm().slaveId
         ) {
           try {
             await this.simulateNoResponse(request, timeoutMs);
@@ -640,7 +844,10 @@ export class VirtualModbusClient implements IModbusClient {
           }
         }
 
-        if (this.config.rs485Reversed) {
+        if (
+          this.config.rs485Reversed ||
+          this.hostBaudRate !== this.getActiveBaudRate()
+        ) {
           try {
             await this.simulateReversedBus(request);
           } catch (err) {
@@ -709,12 +916,15 @@ export class VirtualModbusClient implements IModbusClient {
       if (
         !this.config.wiring.power ||
         !this.config.wiring.rs485 ||
-        slaveId !== this.activeSlaveId
+        slaveId !== this.getActiveComm().slaveId
       ) {
         await this.simulateNoResponse(request, timeoutMs);
       }
 
-      if (this.config.rs485Reversed) {
+      if (
+        this.config.rs485Reversed ||
+        this.hostBaudRate !== this.getActiveBaudRate()
+      ) {
         await this.simulateReversedBus(request);
       }
 
@@ -759,18 +969,37 @@ export class VirtualModbusClient implements IModbusClient {
       if (def.isFactoryReset && value === (def.factoryResetValue ?? 5)) {
         if (this.config.mode === 'dual') {
           this.dualRegs = createDefaultDualRegisters();
+          this.dualFlashRegs = createDefaultDualRegisters();
           this.currentFloatA = 0;
           this.currentFloatB = 0;
+          this.latchedShortA = false;
+          this.latchedShortB = false;
         } else {
           this.singleRegs = createDefaultSingleRegisters();
+          this.singleFlashRegs = createDefaultSingleRegisters();
+          this.singleRamComm = { ...DEFAULT_SINGLE_COMM };
+          this.singleFlashComm = { ...DEFAULT_SINGLE_COMM };
+          this.singleActiveComm = { ...DEFAULT_SINGLE_COMM };
           this.currentFloatSingle = 0;
+          this.latchedShortSingle = false;
         }
       } else {
         regs[addr] = value & 0xffff;
+        if (this.config.mode === 'dual') {
+          if (addr !== 0x0009 && addr !== 0x000a) {
+            this.dualFlashRegs[addr] = value & 0xffff;
+          }
+          if (addr === 0x0018 && value === 0) {
+            this.latchedShortB = false;
+          }
+        } else if (addr !== 0x0006) {
+          this.singleFlashRegs[addr] = value & 0xffff;
+        }
       }
 
       const echo = appendCrc16(payload);
       this.emitLog('RX', toHexString(echo));
+      this.notifyListeners('modbus');
     });
   }
 }

@@ -3,14 +3,12 @@ import {
   Activity,
   AlertTriangle,
   Cable,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
   LogOut,
   RotateCcw,
   Sliders,
-  Unplug,
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -21,27 +19,22 @@ import {
   type DemoSimConfig,
   type DemoWaveformMode,
   type DemoWiringState,
+  type VirtualModbusClient,
 } from '../modbus/virtualModbusClient';
+import VirtualAmplifierPanel from './VirtualAmplifierPanel';
 
 interface DemoControlPanelProps {
   mode: ControllerMode;
   connected: boolean;
   config: DemoSimConfig;
   deviceValues: Record<number, number>;
+  virtualClient: VirtualModbusClient | null;
   latchedShorts?: { a: boolean; b: boolean; single: boolean };
   onChangeConfig: (
     updater: DemoSimConfig | ((prev: DemoSimConfig) => DemoSimConfig)
   ) => void;
   onResetDevice: () => void;
   onExitDemo: () => void;
-}
-
-interface WiringItemDef {
-  key: keyof DemoWiringState;
-  title: string;
-  pinLabel: string;
-  missingHint: string;
-  severity: 'error' | 'warn' | 'muted';
 }
 
 function formatAnalogPhysical(
@@ -65,6 +58,7 @@ export default function DemoControlPanel({
   connected,
   config,
   deviceValues,
+  virtualClient,
   latchedShorts,
   onChangeConfig,
   onResetDevice,
@@ -87,129 +81,13 @@ export default function DemoControlPanel({
     ((deviceValues[0x0018] === 1 && sig1IsCurrent) ||
       (deviceValues[0x0018] === 2 && sig2IsCurrent));
 
-  const wiringItems: WiringItemDef[] =
+  const wiringKeys: (keyof DemoWiringState)[] =
     mode === 'dual'
-      ? [
-          {
-            key: 'power',
-            title: t('demo.wirePowerTitle'),
-            pinLabel: t('demo.wirePowerPin'),
-            missingHint: t('demo.wirePowerMissing'),
-            severity: 'error',
-          },
-          {
-            key: 'coilA',
-            title: t('demo.wireCoilATitle'),
-            pinLabel: t('demo.wireCoilAPin'),
-            missingHint: t('demo.wireCoilAMissing'),
-            severity: 'error',
-          },
-          {
-            key: 'coilB',
-            title: t('demo.wireCoilBTitle'),
-            pinLabel: t('demo.wireCoilBPin'),
-            missingHint: dualBNoOutput
-              ? t('demo.wireCoilBNoOutputNote')
-              : t('demo.wireCoilBMissing'),
-            severity: dualBNoOutput ? 'muted' : 'error',
-          },
-          {
-            key: 'signal1',
-            title: t('demo.wireSig1Title'),
-            pinLabel: t('demo.wireSig1Pin'),
-            missingHint: sig1IsCurrent
-              ? t('demo.wireSig1MissingCurrent')
-              : t('demo.wireSig1MissingVoltage'),
-            severity: sig1IsCurrent ? 'error' : 'warn',
-          },
-          {
-            key: 'signal2',
-            title: t('demo.wireSig2Title'),
-            pinLabel: t('demo.wireSig2Pin'),
-            missingHint: sig2IsCurrent
-              ? t('demo.wireSig2MissingCurrent')
-              : t('demo.wireSig2MissingVoltage'),
-            severity: sig2IsCurrent ? 'error' : 'warn',
-          },
-          {
-            key: 'rs485',
-            title: t('demo.wireRs485Title'),
-            pinLabel: t('demo.wireRs485Pin'),
-            missingHint: t('demo.wireRs485Missing'),
-            severity: 'error',
-          },
-          {
-            key: 'usbAdapter',
-            title: t('demo.wireUsbTitle'),
-            pinLabel: t('demo.wireUsbPin'),
-            missingHint: t('demo.wireUsbMissing'),
-            severity: 'error',
-          },
-        ]
-      : [
-          {
-            key: 'power',
-            title: t('demo.wirePowerTitle'),
-            pinLabel: t('demo.wirePowerPin'),
-            missingHint: t('demo.wirePowerMissing'),
-            severity: 'error',
-          },
-          {
-            key: 'coil',
-            title: t('demo.wireSingleCoilTitle'),
-            pinLabel: t('demo.wireCoilAPin'),
-            missingHint: t('demo.wireSingleCoilMissing'),
-            severity: 'error',
-          },
-          {
-            key: 'voltageSignal',
-            title: t('demo.wireVoltageTitle'),
-            pinLabel: t('demo.wireVoltagePin'),
-            missingHint: t('demo.wireVoltageMissing'),
-            severity: singleInputSel === 0 || singleInputSel === 1 ? 'warn' : 'muted',
-          },
-          {
-            key: 'currentSignal',
-            title: t('demo.wireCurrentTitle'),
-            pinLabel: t('demo.wireCurrentPin'),
-            missingHint: t('demo.wireCurrentMissing'),
-            severity: singleInputSel === 2 ? 'error' : 'muted',
-          },
-          {
-            key: 'rs485',
-            title: t('demo.wireRs485Title'),
-            pinLabel: t('demo.wireRs485Pin'),
-            missingHint: t('demo.wireRs485Missing'),
-            severity: 'error',
-          },
-          {
-            key: 'usbAdapter',
-            title: t('demo.wireUsbTitle'),
-            pinLabel: t('demo.wireUsbPin'),
-            missingHint: t('demo.wireUsbMissing'),
-            severity: 'error',
-          },
-        ];
+      ? ['power', 'coilA', 'coilB', 'signal1', 'signal2', 'rs485', 'usbAdapter']
+      : ['power', 'coil', 'voltageSignal', 'currentSignal', 'rs485', 'usbAdapter'];
 
-  const wiredCount = wiringItems.filter((item) => wiring[item.key]).length;
-
-  const toggleWire = (key: keyof DemoWiringState, checked: boolean) => {
-    onChangeConfig((prev) => {
-      const next: DemoSimConfig = {
-        ...prev,
-        wiring: { ...prev.wiring, [key]: checked },
-      };
-      if (!checked) {
-        if ((key === 'coilA' || key === 'coil') && prev.faultA === 'coilShort') {
-          next.faultA = 'none';
-        }
-        if (key === 'coilB' && prev.faultB === 'coilShort') {
-          next.faultB = 'none';
-        }
-      }
-      return next;
-    });
-  };
+  const wiredCount = wiringKeys.filter((k) => wiring[k]).length;
+  const totalWireCount = wiringKeys.length;
 
   const setAllWiring = (allConnected: boolean) => {
     onChangeConfig((prev) => ({
@@ -339,7 +217,7 @@ export default function DemoControlPanel({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <span
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border ${
-              wiredCount === wiringItems.length
+              wiredCount === totalWireCount
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                 : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
             }`}
@@ -347,7 +225,7 @@ export default function DemoControlPanel({
             <Cable className="w-3.5 h-3.5" />
             {t('demo.wiringSummary', {
               ok: wiredCount,
-              total: wiringItems.length,
+              total: totalWireCount,
             })}
           </span>
 
@@ -408,8 +286,8 @@ export default function DemoControlPanel({
       {/* Collapsible Body */}
       {expanded && (
         <div className="p-4 grid lg:grid-cols-2 gap-4">
-          {/* Left: Virtual Wiring Checklist */}
-          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
+          {/* Left: Visual Amplifier Front Panel + Terminal Wiring + USB-RS485 Card */}
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cable className="w-4 h-4 text-amber-400 shrink-0" />
@@ -436,64 +314,14 @@ export default function DemoControlPanel({
               </div>
             </div>
 
-            <div className="space-y-2">
-              {wiringItems.map((item) => {
-                const isChecked = wiring[item.key];
-                const isErrorStyle = !isChecked && item.severity === 'error';
-                const isWarnStyle = !isChecked && item.severity === 'warn';
-                return (
-                  <label
-                    key={item.key}
-                    className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg border transition cursor-pointer select-none ${
-                      isChecked
-                        ? 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
-                        : isErrorStyle
-                        ? 'bg-rose-500/10 border-rose-500/40'
-                        : isWarnStyle
-                        ? 'bg-amber-500/10 border-amber-500/40'
-                        : 'bg-slate-900/40 border-slate-800/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={(e) => toggleWire(item.key, e.target.checked)}
-                        className="w-4 h-4 rounded border-slate-600 bg-slate-950 accent-sky-500 shrink-0 cursor-pointer"
-                      />
-                      <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-sky-400 shrink-0">
-                        {item.pinLabel}
-                      </span>
-                      <span className="text-xs font-medium text-slate-100 truncate">
-                        {item.title}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-[11px] shrink-0">
-                      {isChecked ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {t('demo.wireOk')}
-                        </span>
-                      ) : (
-                        <span
-                          className={`inline-flex items-center gap-1 font-medium ${
-                            isErrorStyle
-                              ? 'text-rose-400'
-                              : isWarnStyle
-                              ? 'text-amber-400'
-                              : 'text-slate-400'
-                          }`}
-                        >
-                          <Unplug className="w-3.5 h-3.5 shrink-0" />
-                          {item.missingHint}
-                        </span>
-                      )}
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
+            <VirtualAmplifierPanel
+              mode={mode}
+              connected={connected}
+              config={config}
+              deviceValues={deviceValues}
+              virtualClient={virtualClient}
+              onChangeConfig={onChangeConfig}
+            />
           </div>
 
           {/* Right: External Analog Signals, Waveform & Fault Injection */}

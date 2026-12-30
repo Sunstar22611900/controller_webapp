@@ -272,7 +272,9 @@ export default function App() {
     b: boolean;
     single: boolean;
   }>({ a: false, b: false, single: false });
-  const [baudRate, setBaudRate] = useState<number>(initialPrefs.baudRate);
+  const [baudRate, setBaudRate] = useState<number>(() =>
+    isInitialDemoUrl() || !serialSupported ? 19200 : initialPrefs.baudRate
+  );
   const [slaveId, setSlaveId] = useState<number>(() =>
     isInitialDemoUrl() || !serialSupported ? 1 : initialPrefs.slaveId
   );
@@ -401,6 +403,46 @@ export default function App() {
     virtualClientRef.current?.updateConfig(demoConfig);
     syncLatchedShorts();
   }, [demoConfig, syncLatchedShorts]);
+
+  const demoSyncContextRef = useRef({
+    connected,
+    demoConfig,
+    slaveId,
+    baudRate,
+  });
+  demoSyncContextRef.current = { connected, demoConfig, slaveId, baudRate };
+
+  // Keep PC ParameterPanel synced when virtual amplifier front-panel commits changes while connected over RS-485
+  useEffect(() => {
+    if (!demoMode) return;
+    const vClient = virtualClientRef.current;
+    if (!vClient) return;
+    return vClient.subscribe((reason) => {
+      syncLatchedShorts();
+      if (reason !== 'panel' && reason !== 'power') return;
+      const {
+        connected: isConn,
+        demoConfig: cfg,
+        slaveId: sid,
+        baudRate: baud,
+      } = demoSyncContextRef.current;
+      const snap = vClient.getPanelSnapshot();
+      if (
+        isConn &&
+        snap.powered &&
+        cfg.wiring.rs485 &&
+        sid === snap.activeSlaveId &&
+        baud === snap.activeBaudRate
+      ) {
+        const nextValues: Record<number, number> = {};
+        snap.ramRegs.forEach((v, idx) => {
+          nextValues[idx] = v;
+        });
+        setDeviceValues(nextValues);
+        setLastSyncedAt(formatTimeWithMs());
+      }
+    });
+  }, [demoMode, syncLatchedShorts]);
 
   // Clear signalOverload injection automatically when input leaves analog 4~20mA
   useEffect(() => {
@@ -642,14 +684,18 @@ export default function App() {
     vClient.resetDevice();
     syncLatchedShorts();
     setSlaveId(1);
+    setBaudRate(19200);
     setHistory([]);
-    if (vClient.connected && demoConfig.wiring.power && demoConfig.wiring.rs485) {
-      await handleReadAllParams(mode, 1, vClient);
-    } else {
-      setDeviceValues({});
-      setMonitor(null);
-      setLastSyncedAt(null);
+    if (vClient.connected) {
+      await vClient.connect({ baudRate: 19200 });
+      if (demoConfig.wiring.power && demoConfig.wiring.rs485) {
+        await handleReadAllParams(mode, 1, vClient);
+        return;
+      }
     }
+    setDeviceValues({});
+    setMonitor(null);
+    setLastSyncedAt(null);
   };
 
   const handleConnect = async () => {
@@ -1573,6 +1619,7 @@ export default function App() {
             connected={connected}
             config={demoConfig}
             deviceValues={deviceValues}
+            virtualClient={virtualClientRef.current}
             latchedShorts={latchedShorts}
             onChangeConfig={setDemoConfig}
             onResetDevice={() => void handleResetDemoDevice()}
