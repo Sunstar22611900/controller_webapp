@@ -43,6 +43,8 @@ export interface DemoSimConfig {
   wiring: DemoWiringState;
   analogInput1Percent: number;
   analogInput2Percent: number;
+  coilMaxCurrentA: number;
+  coilMaxCurrentB: number;
   waveform: DemoWaveformMode;
   faultA: DemoFaultMode;
   faultB: DemoFaultMode;
@@ -70,6 +72,8 @@ export function createDefaultDemoSimConfig(mode: ControllerMode): DemoSimConfig 
     wiring: createDefaultDemoWiring(true),
     analogInput1Percent: 50,
     analogInput2Percent: 35,
+    coilMaxCurrentA: 1.0,
+    coilMaxCurrentB: 1.0,
     waveform: 'manual',
     faultA: 'none',
     faultB: 'none',
@@ -543,6 +547,7 @@ export class VirtualModbusClient implements IModbusClient {
       rawSignalPercent: number;
       fault: DemoFaultMode;
       latchedShort: boolean;
+      coilMaxCurrentRaw: number;
       maxCurrentRaw: number;
       minCurrentRaw: number;
       rampUpRaw: number;
@@ -593,6 +598,7 @@ export class VirtualModbusClient implements IModbusClient {
         params.minCurrentRaw +
         ratio * Math.max(0, params.maxCurrentRaw - params.minCurrentRaw);
     }
+    targetCurrent = Math.min(targetCurrent, params.coilMaxCurrentRaw);
 
     let nextCurrentFloat = prevCurrentFloat;
     const rampScale = Math.max(20, params.maxCurrentRaw);
@@ -608,12 +614,14 @@ export class VirtualModbusClient implements IModbusClient {
 
     if (statusReg !== 0) {
       nextCurrentFloat = 0;
+    } else {
+      nextCurrentFloat = Math.min(nextCurrentFloat, params.coilMaxCurrentRaw);
     }
 
     let currentReg = Math.round(nextCurrentFloat);
     if (nextCurrentFloat > 0.5 && statusReg === 0) {
       const jitter = Math.random() < 0.35 ? (Math.random() < 0.5 ? -1 : 1) : 0;
-      currentReg = clamp(currentReg + jitter, 0, Math.max(params.maxCurrentRaw, 300));
+      currentReg = clamp(currentReg + jitter, 0, params.coilMaxCurrentRaw);
     }
 
     return {
@@ -637,6 +645,12 @@ export class VirtualModbusClient implements IModbusClient {
 
     const { a1, a2 } = this.getEffectiveAnalogs(nowMs);
     const { wiring } = this.config;
+    const coilMaxARaw = Math.round(
+      clamp(this.config.coilMaxCurrentA, 0.4, 3.0) * 100
+    );
+    const coilMaxBRaw = Math.round(
+      clamp(this.config.coilMaxCurrentB, 0.4, 3.0) * 100
+    );
 
     if (this.config.mode === 'dual') {
       const regs = this.dualRegs;
@@ -658,6 +672,7 @@ export class VirtualModbusClient implements IModbusClient {
         rawSignalPercent: aRawSignal,
         fault: this.config.faultA,
         latchedShort: this.latchedShortA,
+        coilMaxCurrentRaw: coilMaxARaw,
         maxCurrentRaw: regs[0x0010],
         minCurrentRaw: regs[0x0011],
         rampUpRaw: regs[0x0012],
@@ -715,6 +730,7 @@ export class VirtualModbusClient implements IModbusClient {
         rawSignalPercent: bRawSignal,
         fault: this.config.faultB,
         latchedShort: this.latchedShortB,
+        coilMaxCurrentRaw: coilMaxBRaw,
         maxCurrentRaw: regs[0x001a],
         minCurrentRaw: regs[0x001b],
         rampUpRaw: regs[0x001c],
@@ -754,6 +770,7 @@ export class VirtualModbusClient implements IModbusClient {
         rawSignalPercent: rawSignal,
         fault: this.config.faultA,
         latchedShort: this.latchedShortSingle,
+        coilMaxCurrentRaw: coilMaxARaw,
         maxCurrentRaw: regs[0x0008],
         minCurrentRaw: regs[0x0009],
         rampUpRaw: regs[0x000a],

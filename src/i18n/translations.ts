@@ -485,6 +485,11 @@ export const zhTW = {
   'demo.usbCardUnplugged': '未插入 PC USB 埠 · 無法搜尋與建立連線',
   'demo.usbCardBtnPlug': '插入 USB',
   'demo.usbCardBtnUnplug': '拔除 USB',
+  'demo.coilLoadTitle': '外部線圈負載規格',
+  'demo.coilAMaxCurrent': '線圈 A 最大電流',
+  'demo.coilBMaxCurrent': '線圈 B 最大電流',
+  'demo.coilSingleMaxCurrent': '線圈最大電流',
+  'demo.coilMaxCurrentHint': '0.40 ~ 3.00 A（輸出電流超過此值將被箝制）',
 } as const;
 
 export type TranslationKey = keyof typeof zhTW;
@@ -977,6 +982,11 @@ export const zhCN: TranslationDictionary = {
   'demo.usbCardUnplugged': '未插入 PC USB 端口 · 无法搜索与建立连接',
   'demo.usbCardBtnPlug': '插入 USB',
   'demo.usbCardBtnUnplug': '拔除 USB',
+  'demo.coilLoadTitle': '外部线圈负载规格',
+  'demo.coilAMaxCurrent': '线圈 A 最大电流',
+  'demo.coilBMaxCurrent': '线圈 B 最大电流',
+  'demo.coilSingleMaxCurrent': '线圈最大电流',
+  'demo.coilMaxCurrentHint': '0.40 ~ 3.00 A（输出电流超过此值将被钳制）',
 };
 
 export const en: TranslationDictionary = {
@@ -1469,6 +1479,11 @@ export const en: TranslationDictionary = {
   'demo.usbCardUnplugged': 'Unplugged from PC USB · Cannot detect or connect',
   'demo.usbCardBtnPlug': 'Plug In USB',
   'demo.usbCardBtnUnplug': 'Unplug USB',
+  'demo.coilLoadTitle': 'External Coil Load',
+  'demo.coilAMaxCurrent': 'Coil A Max Current',
+  'demo.coilBMaxCurrent': 'Coil B Max Current',
+  'demo.coilSingleMaxCurrent': 'Coil Max Current',
+  'demo.coilMaxCurrentHint': '0.40 ~ 3.00 A (output current clamps at this limit)',
 };
 
 export const TRANSLATIONS = {

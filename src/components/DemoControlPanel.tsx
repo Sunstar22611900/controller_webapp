@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Gauge,
   LogOut,
   RotateCcw,
   Sliders,
@@ -66,6 +67,60 @@ export default function DemoControlPanel({
 }: DemoControlPanelProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
+  const [coilADraft, setCoilADraft] = useState<string>(() =>
+    config.coilMaxCurrentA.toFixed(2)
+  );
+  const [coilBDraft, setCoilBDraft] = useState<string>(() =>
+    config.coilMaxCurrentB.toFixed(2)
+  );
+  const coilAInputRef = useRef<HTMLInputElement | null>(null);
+  const coilBInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (document.activeElement !== coilAInputRef.current) {
+      setCoilADraft(config.coilMaxCurrentA.toFixed(2));
+    }
+  }, [config.coilMaxCurrentA]);
+
+  useEffect(() => {
+    if (document.activeElement !== coilBInputRef.current) {
+      setCoilBDraft(config.coilMaxCurrentB.toFixed(2));
+    }
+  }, [config.coilMaxCurrentB]);
+
+  const handleCoilMaxChange = (channel: 'A' | 'B', rawStr: string) => {
+    if (channel === 'A') setCoilADraft(rawStr);
+    else setCoilBDraft(rawStr);
+
+    const parsed = Number(rawStr);
+    if (rawStr.trim() === '' || !Number.isFinite(parsed)) return;
+    if (parsed >= 0.4 && parsed <= 3.0) {
+      const rounded = Math.round(parsed * 100) / 100;
+      onChangeConfig((prev) =>
+        channel === 'A'
+          ? { ...prev, coilMaxCurrentA: rounded }
+          : { ...prev, coilMaxCurrentB: rounded }
+      );
+    }
+  };
+
+  const handleCoilMaxBlur = (channel: 'A' | 'B') => {
+    const rawStr = channel === 'A' ? coilADraft : coilBDraft;
+    const parsed = Number(rawStr);
+    const fallback =
+      channel === 'A' ? config.coilMaxCurrentA : config.coilMaxCurrentB;
+    const clamped =
+      rawStr.trim() !== '' && Number.isFinite(parsed)
+        ? Math.max(0.4, Math.min(3.0, Math.round(parsed * 100) / 100))
+        : fallback;
+    if (channel === 'A') {
+      setCoilADraft(clamped.toFixed(2));
+      onChangeConfig((prev) => ({ ...prev, coilMaxCurrentA: clamped }));
+    } else {
+      setCoilBDraft(clamped.toFixed(2));
+      onChangeConfig((prev) => ({ ...prev, coilMaxCurrentB: clamped }));
+    }
+  };
 
   const { wiring } = config;
   const sig1IsCurrent = deviceValues[0x0006] === 2;
@@ -496,6 +551,92 @@ export default function DemoControlPanel({
                 )}
               </div>
             )}
+
+            {/* External Coil Load Max Current */}
+            <div className="space-y-2 pt-2 border-t border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-300 flex items-center gap-1.5">
+                  <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{t('demo.coilLoadTitle')}</span>
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {t('demo.coilMaxCurrentHint')}
+                </span>
+              </div>
+
+              {mode === 'dual' ? (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-sky-400 mb-1">
+                      {t('demo.coilAMaxCurrent')}
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        ref={coilAInputRef}
+                        type="number"
+                        min={0.4}
+                        max={3.0}
+                        step={0.01}
+                        value={coilADraft}
+                        onChange={(e) =>
+                          handleCoilMaxChange('A', e.target.value)
+                        }
+                        onBlur={() => handleCoilMaxBlur('A')}
+                        className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                      />
+                      <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
+                        A
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-indigo-400 mb-1">
+                      {t('demo.coilBMaxCurrent')}
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        ref={coilBInputRef}
+                        type="number"
+                        min={0.4}
+                        max={3.0}
+                        step={0.01}
+                        value={coilBDraft}
+                        onChange={(e) =>
+                          handleCoilMaxChange('B', e.target.value)
+                        }
+                        onBlur={() => handleCoilMaxBlur('B')}
+                        className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                      />
+                      <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
+                        A
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-medium text-sky-400 mb-1">
+                    {t('demo.coilSingleMaxCurrent')}
+                  </label>
+                  <div className="flex items-center max-w-xs">
+                    <input
+                      ref={coilAInputRef}
+                      type="number"
+                      min={0.4}
+                      max={3.0}
+                      step={0.01}
+                      value={coilADraft}
+                      onChange={(e) => handleCoilMaxChange('A', e.target.value)}
+                      onBlur={() => handleCoilMaxBlur('A')}
+                      className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                    />
+                    <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
+                      A
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Fault Injection */}
             <div className="space-y-3 pt-2 border-t border-slate-800/80">
