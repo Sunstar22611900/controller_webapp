@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Cpu,
   Save,
@@ -241,6 +240,12 @@ export default function VirtualAmplifierPanel({
     }, 250);
     return () => window.clearInterval(timer);
   }, [wiring.power, virtualClient]);
+
+  useEffect(() => {
+    if (panelState.screen === 'normal') {
+      clearButtonTimers();
+    }
+  }, [panelState.screen, clearButtonTimers]);
 
   useEffect(() => {
     return () => clearButtonTimers();
@@ -691,12 +696,14 @@ export default function VirtualAmplifierPanel({
     <div className="space-y-3">
       {/* Card 1: Visual Amplifier Front Panel & 11-Pin Terminal Block */}
       <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-3">
-        {/* Top Row: 3-Digit 7-Segment Display + Status LED */}
-        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-4 px-2">
+        {/* Top Row: 7-Segment Display centered above UP button, circular LED slightly to the right */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-2">
+          <div aria-hidden="true" />
+
           {/* 7-Segment LED Bezel (intentionally always dark for authentic LED contrast) */}
           <div
             style={{ backgroundColor: '#0b1120' }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border-2 border-slate-700 shadow-inner"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border-2 border-slate-700 shadow-inner justify-self-center"
           >
             {digits.map((cell, idx) => (
               <SevenSegDigit
@@ -707,61 +714,61 @@ export default function VirtualAmplifierPanel({
             ))}
           </div>
 
-          {/* LED Indicator + Flash / Mode Badges */}
-          <div className="flex flex-col items-center sm:items-end gap-1.5">
-            <div className="flex items-center gap-2.5">
-              <div
-                title={t(led.labelKey)}
-                className={`w-10 h-10 rounded-full border-2 flex items-center justify-center text-[10px] font-bold tracking-wider transition ${
-                  led.color === 'off'
-                    ? 'bg-slate-900 border-slate-700 text-slate-500'
-                    : led.color === 'yellow'
-                    ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.7)]'
-                    : led.color === 'green'
-                    ? 'bg-emerald-500 border-emerald-300 text-zinc-50 shadow-[0_0_12px_rgba(16,185,129,0.7)]'
-                    : `bg-rose-500 border-rose-300 text-zinc-50 shadow-[0_0_12px_rgba(244,63,94,0.8)] ${
-                        led.blink ? 'animate-pulse' : ''
-                      }`
-                }`}
-              >
-                LED
-              </div>
-              <div className="text-xs">
-                <div className="font-medium text-slate-200">
-                  {t(led.labelKey)}
-                </div>
-                {wiring.power && snapshot && (
-                  <div
-                    className={`inline-flex items-center gap-1 text-[11px] mt-0.5 ${
-                      snapshot.hasUnsavedChanges
-                        ? 'text-amber-400 font-medium'
-                        : 'text-emerald-400'
-                    }`}
-                  >
-                    {snapshot.hasUnsavedChanges ? (
-                      <>
-                        <Save className="w-3 h-3" />
-                        <span>{t('demo.panelUnsavedFlash')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>{t('demo.panelSavedFlash')}</span>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+          {/* LED Indicator slightly to the right of the 7-segment display */}
+          <div className="justify-self-start flex items-center">
+            <div
+              title={t(led.labelKey)}
+              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 flex items-center justify-center text-[10px] font-bold tracking-wider transition ${
+                led.color === 'off'
+                  ? 'bg-slate-900 border-slate-700 text-slate-500'
+                  : led.color === 'yellow'
+                  ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.7)]'
+                  : led.color === 'green'
+                  ? 'bg-emerald-500 border-emerald-300 text-zinc-50 shadow-[0_0_12px_rgba(16,185,129,0.7)]'
+                  : `bg-rose-500 border-rose-300 text-zinc-50 shadow-[0_0_12px_rgba(244,63,94,0.8)] ${
+                      led.blink ? 'animate-pulse' : ''
+                    }`
+              }`}
+            >
+              LED
             </div>
           </div>
         </div>
 
-        {/* Middle Row: Tactile DOWN / UP / SET Buttons */}
+        {/* Middle Row: Tactile DOWN / UP / SET Buttons (centered on UP / 7-segment centerline) */}
         <div className="flex flex-col items-center gap-2 pt-1">
           <div className="flex items-center justify-center gap-5 sm:gap-7">
             {renderPanelButton('DOWN')}
             {renderPanelButton('UP')}
             {renderPanelButton('SET')}
+          </div>
+
+          {/* LED description & Flash status badges */}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
+            <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300 font-medium">
+              {t(led.labelKey)}
+            </span>
+            {wiring.power && snapshot && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                  snapshot.hasUnsavedChanges
+                    ? 'bg-amber-500/10 border-amber-500/35 text-amber-400 font-medium'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                }`}
+              >
+                {snapshot.hasUnsavedChanges ? (
+                  <>
+                    <Save className="w-3 h-3" />
+                    <span>{t('demo.panelUnsavedFlash')}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{t('demo.panelSavedFlash')}</span>
+                  </>
+                )}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-center">
@@ -973,13 +980,14 @@ export default function VirtualAmplifierPanel({
                       : 'bg-slate-900/50 border-slate-800 text-slate-400'
                   }`}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: checked ? pill.colorHex : '#64748b',
-                    }}
-                  />
-                  {checked && <Check className="w-3 h-3 text-emerald-400" />}
+                  {checked ? (
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: pill.colorHex }}
+                    />
+                  ) : (
+                    <Unplug className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span>{pill.pillLabel}</span>
                 </button>
               );

@@ -404,43 +404,13 @@ export default function App() {
     syncLatchedShorts();
   }, [demoConfig, syncLatchedShorts]);
 
-  const demoSyncContextRef = useRef({
-    connected,
-    demoConfig,
-    slaveId,
-    baudRate,
-  });
-  demoSyncContextRef.current = { connected, demoConfig, slaveId, baudRate };
-
-  // Keep PC ParameterPanel synced when virtual amplifier front-panel commits changes while connected over RS-485
+  // Keep latched short indicators updated without overwriting ParameterPanel until user clicks Sync
   useEffect(() => {
     if (!demoMode) return;
     const vClient = virtualClientRef.current;
     if (!vClient) return;
-    return vClient.subscribe((reason) => {
+    return vClient.subscribe(() => {
       syncLatchedShorts();
-      if (reason !== 'panel' && reason !== 'power') return;
-      const {
-        connected: isConn,
-        demoConfig: cfg,
-        slaveId: sid,
-        baudRate: baud,
-      } = demoSyncContextRef.current;
-      const snap = vClient.getPanelSnapshot();
-      if (
-        isConn &&
-        snap.powered &&
-        cfg.wiring.rs485 &&
-        sid === snap.activeSlaveId &&
-        baud === snap.activeBaudRate
-      ) {
-        const nextValues: Record<number, number> = {};
-        snap.ramRegs.forEach((v, idx) => {
-          nextValues[idx] = v;
-        });
-        setDeviceValues(nextValues);
-        setLastSyncedAt(formatTimeWithMs());
-      }
     });
   }, [demoMode, syncLatchedShorts]);
 

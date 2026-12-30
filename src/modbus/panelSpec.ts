@@ -935,8 +935,51 @@ export function reducePanelEvent(
 
   if (!currentDesc) return state;
   const bounds = getBoundsForParam(currentDesc, snapshot.ramRegs);
+  const isActionItem =
+    currentDesc.kind === 'actionSave' ||
+    currentDesc.kind === 'actionReset' ||
+    currentDesc.kind === 'actionClear';
 
   if (event.type === 'UP_STEP' || event.type === 'DOWN_STEP') {
+    if (isActionItem) {
+      const delta = event.type === 'UP_STEP' ? 1 : -1;
+      const nextVal = Math.max(0, Math.min(5, state.draftValue + delta));
+      if (nextVal === 5) {
+        if (currentDesc.kind === 'actionSave') {
+          client.panelSaveToFlash();
+          return {
+            ...state,
+            screen: 'normal',
+            menuGroup: 'general',
+            lastActivityMs: event.nowMs,
+          };
+        }
+        if (currentDesc.kind === 'actionReset') {
+          client.panelFactoryReset();
+          return {
+            ...state,
+            screen: 'normal',
+            menuGroup: 'general',
+            lastGeneralIndex: 0,
+            selectedIndex: 0,
+            lastActivityMs: event.nowMs,
+          };
+        }
+        client.panelClearFaults();
+        return {
+          ...state,
+          screen: 'normal',
+          menuGroup: 'general',
+          lastActivityMs: event.nowMs,
+        };
+      }
+      return {
+        ...state,
+        draftValue: nextVal,
+        lastActivityMs: event.nowMs,
+      };
+    }
+
     const baseStep = currentDesc.step ?? 1;
     const mult = event.repeatStep ?? 1;
     const delta =
@@ -950,42 +993,7 @@ export function reducePanelEvent(
 
   if (event.type === 'SET_SHORT') {
     const val = Math.max(bounds.min, Math.min(bounds.max, state.draftValue));
-    if (currentDesc.kind === 'actionSave') {
-      if (val === 5) {
-        client.panelSaveToFlash();
-        return {
-          ...state,
-          screen: 'normal',
-          menuGroup: 'general',
-          lastActivityMs: event.nowMs,
-        };
-      }
-      return { ...state, screen: 'paramSelect', lastActivityMs: event.nowMs };
-    }
-    if (currentDesc.kind === 'actionReset') {
-      if (val === 5) {
-        client.panelFactoryReset();
-        return {
-          ...state,
-          screen: 'normal',
-          menuGroup: 'general',
-          lastGeneralIndex: 0,
-          selectedIndex: 0,
-          lastActivityMs: event.nowMs,
-        };
-      }
-      return { ...state, screen: 'paramSelect', lastActivityMs: event.nowMs };
-    }
-    if (currentDesc.kind === 'actionClear') {
-      if (val === 5) {
-        client.panelClearFaults();
-        return {
-          ...state,
-          screen: 'normal',
-          menuGroup: 'general',
-          lastActivityMs: event.nowMs,
-        };
-      }
+    if (isActionItem) {
       return { ...state, screen: 'paramSelect', lastActivityMs: event.nowMs };
     }
 
