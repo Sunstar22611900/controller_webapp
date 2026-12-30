@@ -696,128 +696,176 @@ export default function VirtualAmplifierPanel({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Card 1: Visual Amplifier Front Panel & 11-Pin Terminal Block */}
-      <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
-        {/* Card Header matching right-hand panel */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
-          <div className="flex items-center gap-2">
-            <Cable className="w-4 h-4 text-amber-400 shrink-0" />
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-              {t('demo.wiringTitle')}
-            </h3>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSetAllWiring(true)}
-              className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition cursor-pointer"
-            >
-              {t('demo.wireAllBtn')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetAllWiring(false)}
-              className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition cursor-pointer"
-            >
-              {t('demo.unwireAllBtn')}
-            </button>
-          </div>
+    <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
+      {/* Outer Card Header matching right-hand panel */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+        <div className="flex items-center gap-2">
+          <Cable className="w-4 h-4 text-amber-400 shrink-0" />
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+            {t('demo.wiringTitle')}
+          </h3>
         </div>
 
-        {/* Top Row: 7-Segment Display centered above UP button, circular LED slightly to the right */}
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-2">
-          <div aria-hidden="true" />
-
-          {/* 7-Segment LED Bezel (intentionally always dark for authentic LED contrast) */}
-          <div
-            style={{ backgroundColor: '#0b1120' }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border-2 border-slate-700 shadow-inner justify-self-center"
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onSetAllWiring(true)}
+            className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition cursor-pointer"
           >
-            {digits.map((cell, idx) => (
-              <SevenSegDigit
-                key={idx}
-                cell={cell}
-                powered={Boolean(wiring.power)}
-              />
-            ))}
-          </div>
-
-          {/* LED Indicator slightly to the right of the 7-segment display */}
-          <div className="justify-self-start flex items-center">
-            <div
-              title={t(led.labelKey)}
-              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 flex items-center justify-center text-[10px] font-bold tracking-wider transition ${
-                led.color === 'off'
-                  ? 'bg-slate-900 border-slate-700 text-slate-500'
-                  : led.color === 'yellow'
-                  ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.7)]'
-                  : led.color === 'green'
-                  ? 'bg-emerald-500 border-emerald-300 text-zinc-50 shadow-[0_0_12px_rgba(16,185,129,0.7)]'
-                  : `bg-rose-500 border-rose-300 text-zinc-50 shadow-[0_0_12px_rgba(244,63,94,0.8)] ${
-                      led.blink ? 'animate-pulse' : ''
-                    }`
-              }`}
-            >
-              LED
-            </div>
-          </div>
+            {t('demo.wireAllBtn')}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetAllWiring(false)}
+            className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition cursor-pointer"
+          >
+            {t('demo.unwireAllBtn')}
+          </button>
         </div>
+      </div>
 
-        {/* Middle Row: Tactile DOWN / UP / SET Buttons (centered on UP / 7-segment centerline) */}
-        <div className="flex flex-col items-center gap-2 pt-1">
-          <div className="flex items-center justify-center gap-5 sm:gap-7">
-            {renderPanelButton('DOWN')}
-            {renderPanelButton('UP')}
-            {renderPanelButton('SET')}
-          </div>
+      {/* Inner Card 1: Proportional Controller Front Panel, Right-Side Wiring Pills & 11-Pin Block */}
+      <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-3 space-y-3">
+        <div className="flex flex-col sm:flex-row items-stretch justify-between gap-3">
+          {/* Left / Main Area: Card Title + Centered 7-Seg / LED / Buttons */}
+          <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+              <Cpu className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{t('demo.ampCardTitle')}</span>
+            </div>
 
-          {/* LED description & Flash status badges */}
-          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
-            <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300 font-medium">
-              {t(led.labelKey)}
-            </span>
-            {wiring.power && snapshot && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
-                  snapshot.hasUnsavedChanges
-                    ? 'bg-amber-500/10 border-amber-500/35 text-amber-400 font-medium'
-                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                }`}
+            {/* 7-Segment Display centered above UP button, circular LED slightly to the right */}
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 px-1">
+              <div aria-hidden="true" />
+
+              {/* 7-Segment LED Bezel (intentionally always dark for authentic LED contrast) */}
+              <div
+                style={{ backgroundColor: '#0b1120' }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border-2 border-slate-700 shadow-inner justify-self-center"
               >
-                {snapshot.hasUnsavedChanges ? (
-                  <>
-                    <Save className="w-3 h-3" />
-                    <span>{t('demo.panelUnsavedFlash')}</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>{t('demo.panelSavedFlash')}</span>
-                  </>
-                )}
-              </span>
-            )}
-          </div>
+                {digits.map((cell, idx) => (
+                  <SevenSegDigit
+                    key={idx}
+                    cell={cell}
+                    powered={Boolean(wiring.power)}
+                  />
+                ))}
+              </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-center">
-            {activeDesc && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 font-medium">
-                {panelState.menuGroup === 'pid' && (
-                  <span className="px-1 rounded bg-indigo-500/25 text-indigo-300 font-semibold">
-                    {t('demo.panelPidBadge')}
+              {/* LED Indicator slightly to the right of the 7-segment display */}
+              <div className="justify-self-start flex items-center">
+                <div
+                  title={t(led.labelKey)}
+                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 flex items-center justify-center text-[10px] font-bold tracking-wider transition ${
+                    led.color === 'off'
+                      ? 'bg-slate-900 border-slate-700 text-slate-500'
+                      : led.color === 'yellow'
+                      ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.7)]'
+                      : led.color === 'green'
+                      ? 'bg-emerald-500 border-emerald-300 text-zinc-50 shadow-[0_0_12px_rgba(16,185,129,0.7)]'
+                      : `bg-rose-500 border-rose-300 text-zinc-50 shadow-[0_0_12px_rgba(244,63,94,0.8)] ${
+                          led.blink ? 'animate-pulse' : ''
+                        }`
+                  }`}
+                >
+                  LED
+                </div>
+              </div>
+            </div>
+
+            {/* Tactile DOWN / UP / SET Buttons (centered on UP / 7-segment centerline) */}
+            <div className="flex flex-col items-center gap-2 pt-0.5">
+              <div className="flex items-center justify-center gap-4 sm:gap-6">
+                {renderPanelButton('DOWN')}
+                {renderPanelButton('UP')}
+                {renderPanelButton('SET')}
+              </div>
+
+              {/* LED description & Flash status badges */}
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/80 border border-slate-800 text-slate-300 font-medium">
+                  {t(led.labelKey)}
+                </span>
+                {wiring.power && snapshot && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                      snapshot.hasUnsavedChanges
+                        ? 'bg-amber-500/10 border-amber-500/35 text-amber-400 font-medium'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    }`}
+                  >
+                    {snapshot.hasUnsavedChanges ? (
+                      <>
+                        <Save className="w-3 h-3" />
+                        <span>{t('demo.panelUnsavedFlash')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>{t('demo.panelSavedFlash')}</span>
+                      </>
+                    )}
                   </span>
                 )}
-                <span className="font-mono font-bold">{activeDesc.code}</span>
-                <span>· {describeActiveParam()}</span>
-              </span>
-            )}
-            <span className="text-slate-400">{panelHintText}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-center">
+                {activeDesc && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 font-medium">
+                    {panelState.menuGroup === 'pid' && (
+                      <span className="px-1 rounded bg-indigo-500/25 text-indigo-300 font-semibold">
+                        {t('demo.panelPidBadge')}
+                      </span>
+                    )}
+                    <span className="font-mono font-bold">{activeDesc.code}</span>
+                    <span>· {describeActiveParam()}</span>
+                  </span>
+                )}
+                <span className="text-slate-400">{panelHintText}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Top-Right Vertical Stack of Terminal Wiring Toggle Pills */}
+          <div className="flex flex-row flex-wrap sm:flex-col items-center sm:items-end justify-center sm:justify-start gap-1.5 shrink-0">
+            {wiringPills.map((pill) => {
+              const checked = wiring[pill.key];
+              const isError = !checked && pill.severity === 'error';
+              const isWarn = !checked && pill.severity === 'warn';
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  title={`${pill.title} — ${
+                    checked ? t('demo.wireOk') : pill.missingHint
+                  }`}
+                  onClick={() => toggleWire(pill.key)}
+                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                    checked
+                      ? 'bg-slate-950/80 border-slate-700 text-slate-200 hover:border-slate-600'
+                      : isError
+                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-400'
+                      : isWarn
+                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-400'
+                      : 'bg-slate-950/50 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  {checked ? (
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: pill.colorHex }}
+                    />
+                  ) : (
+                    <Unplug className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{pill.pillLabel}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Bottom Row: 11-Pin Schematic Terminal Block + Clickable Colored Wires */}
+        {/* Bottom Row: 11-Pin Schematic Terminal Block + Diagnostic Strip */}
         <div className="pt-2 border-t border-slate-800/80 space-y-2">
           <svg
             viewBox="0 0 528 122"
@@ -956,7 +1004,7 @@ export default function VirtualAmplifierPanel({
               </>
             )}
 
-            {/* RS-485 wires (crossed red when rs485Reversed) */}
+          {/* RS-485 wires (crossed red when rs485Reversed) */}
             {wiring.rs485 && config.rs485Reversed ? (
               <g onClick={() => toggleWire('rs485')} className="cursor-pointer">
                 <line
@@ -986,44 +1034,6 @@ export default function VirtualAmplifierPanel({
             )}
           </svg>
 
-          {/* Compact Toggle Pills below Terminal Block */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {wiringPills.map((pill) => {
-              const checked = wiring[pill.key];
-              const isError = !checked && pill.severity === 'error';
-              const isWarn = !checked && pill.severity === 'warn';
-              return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  title={`${pill.title} — ${
-                    checked ? t('demo.wireOk') : pill.missingHint
-                  }`}
-                  onClick={() => toggleWire(pill.key)}
-                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${
-                    checked
-                      ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-600'
-                      : isError
-                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-400'
-                      : isWarn
-                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-400'
-                      : 'bg-slate-900/50 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  {checked ? (
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: pill.colorHex }}
-                    />
-                  ) : (
-                    <Unplug className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>{pill.pillLabel}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Mobile-friendly Live Wiring Diagnostic Strip */}
           {unwiredAlerts.length > 0 ? (
             <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-2.5 py-1.5 space-y-0.5 text-[11px] text-rose-300">
@@ -1044,7 +1054,7 @@ export default function VirtualAmplifierPanel({
         </div>
       </div>
 
-      {/* Card 2: Independent PC USB <-> USB-RS485 Adapter Card */}
+      {/* Inner Card 2: Independent PC USB <-> USB-RS485 Adapter Card */}
       <div
         onClick={() => toggleWire('usbAdapter')}
         role="button"
@@ -1057,7 +1067,7 @@ export default function VirtualAmplifierPanel({
         }}
         className={`rounded-lg border p-3 transition cursor-pointer select-none ${
           wiring.usbAdapter
-            ? 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+            ? 'bg-slate-900/80 border-slate-800 hover:border-slate-700'
             : 'bg-rose-500/10 border-rose-500/45 hover:border-rose-500/70'
         }`}
       >
