@@ -2416,7 +2416,7 @@ export default function App() {
             : '-translate-y-full opacity-0 pointer-events-none'
         }`}
       >
-        {/* Row 1: Compact Title Bar (Logo + Title only + Scroll Top) */}
+        {/* Row 1: Compact Title Bar (Logo + Title + Demo Badge + Scroll Top) */}
         <div className="max-w-7xl mx-auto px-4 md:px-6 min-h-11 py-1 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1 rounded-lg bg-slate-900 border border-slate-800 shrink-0">
@@ -2429,6 +2429,12 @@ export default function App() {
             <span className="text-sm font-bold tracking-tight text-white truncate">
               {t('app.title')}
             </span>
+            {demoMode && (
+              <span className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/40 shrink-0">
+                <Cpu className="w-3 h-3 shrink-0" />
+                {t('demo.headerBadge')}
+              </span>
+            )}
           </div>
 
           <button
