@@ -712,7 +712,7 @@ export default function VirtualAmplifierPanel({
     <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
       {/* Outer Card Header matching right-hand panel */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-h-7">
           <Cable className="w-4 h-4 text-amber-400 shrink-0" />
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
             {t('demo.wiringTitle')}
