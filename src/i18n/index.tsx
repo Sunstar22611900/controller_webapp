@@ -18,8 +18,56 @@ import {
 export { LOCALE_OPTIONS };
 export type { Locale, TranslationKey, TranslationParams };
 
+function getInitialLocaleFromUrl(): Locale | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search)
+    .get('lang')
+    ?.trim()
+    .toLowerCase();
+  if (!raw) return null;
+  if (
+    raw === 'zh-tw' ||
+    raw === 'zhtw' ||
+    raw === 'zh_tw' ||
+    raw === 'tw' ||
+    raw === 'zh-hant' ||
+    raw === 'hant'
+  ) {
+    return 'zh-TW';
+  }
+  if (
+    raw === 'zh-cn' ||
+    raw === 'zhcn' ||
+    raw === 'zh_cn' ||
+    raw === 'cn' ||
+    raw === 'zh-hans' ||
+    raw === 'hans'
+  ) {
+    return 'zh-CN';
+  }
+  if (
+    raw === 'en' ||
+    raw === 'en-us' ||
+    raw === 'en-gb' ||
+    raw === 'english'
+  ) {
+    return 'en';
+  }
+  return null;
+}
+
+function syncLangQueryParamIfPresent(nextLocale: Locale): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('lang')) return;
+  url.searchParams.set('lang', nextLocale);
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
 function detectInitialLocale(): Locale {
   if (typeof window === 'undefined') return 'zh-TW';
+  const urlLocale = getInitialLocaleFromUrl();
+  if (urlLocale) return urlLocale;
   try {
     const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
     if (saved === 'zh-TW' || saved === 'zh-CN' || saved === 'en') {
@@ -79,6 +127,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore storage access errors
     }
+    syncLangQueryParamIfPresent(nextLocale);
   }, []);
 
   useEffect(() => {
