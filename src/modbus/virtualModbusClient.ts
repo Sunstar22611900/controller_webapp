@@ -157,6 +157,34 @@ function clamp(val: number, min: number, max: number): number {
 const STEP_WAVE_1 = [0, 25, 50, 75, 100, 50] as const;
 const STEP_WAVE_2 = [20, 80, 40, 100, 0, 60] as const;
 
+export function computeEffectiveDemoAnalogs(
+  waveform: DemoWaveformMode,
+  manual1Percent: number,
+  manual2Percent: number,
+  nowMs: number
+): { a1: number; a2: number } {
+  if (waveform === 'sine') {
+    const t = nowMs / 1000;
+    const periodSec = 10;
+    const phase = (2 * Math.PI * t) / periodSec;
+    return {
+      a1: clamp(Math.round(50 + 45 * Math.sin(phase)), 0, 100),
+      a2: clamp(Math.round(50 + 45 * Math.sin(phase + Math.PI / 2)), 0, 100),
+    };
+  }
+  if (waveform === 'step') {
+    const idx = Math.floor(nowMs / 2500) % STEP_WAVE_1.length;
+    return {
+      a1: STEP_WAVE_1[idx],
+      a2: STEP_WAVE_2[idx],
+    };
+  }
+  return {
+    a1: clamp(manual1Percent, 0, 100),
+    a2: clamp(manual2Percent, 0, 100),
+  };
+}
+
 export interface SingleInternalComm {
   slaveId: number;
   baudCode: number;
@@ -519,26 +547,12 @@ export class VirtualModbusClient implements IModbusClient {
   }
 
   private getEffectiveAnalogs(nowMs: number): { a1: number; a2: number } {
-    if (this.config.waveform === 'sine') {
-      const t = nowMs / 1000;
-      const periodSec = 10;
-      const phase = (2 * Math.PI * t) / periodSec;
-      return {
-        a1: clamp(Math.round(50 + 45 * Math.sin(phase)), 0, 100),
-        a2: clamp(Math.round(50 + 45 * Math.sin(phase + Math.PI / 2)), 0, 100),
-      };
-    }
-    if (this.config.waveform === 'step') {
-      const idx = Math.floor(nowMs / 2500) % STEP_WAVE_1.length;
-      return {
-        a1: STEP_WAVE_1[idx],
-        a2: STEP_WAVE_2[idx],
-      };
-    }
-    return {
-      a1: clamp(this.config.analogInput1Percent, 0, 100),
-      a2: clamp(this.config.analogInput2Percent, 0, 100),
-    };
+    return computeEffectiveDemoAnalogs(
+      this.config.waveform,
+      this.config.analogInput1Percent,
+      this.config.analogInput2Percent,
+      nowMs
+    );
   }
 
   private advanceChannelPhysics(

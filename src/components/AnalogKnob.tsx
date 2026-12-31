@@ -301,7 +301,7 @@ export default function AnalogKnob({
           onWheel={handleKnobWheel}
           onKeyDown={handleKnobKeyDown}
           className={`w-28 h-28 select-none touch-none outline-none rounded-full focus:ring-2 ${focusRingClass} ${
-            disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
+            disabled ? 'opacity-85 cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
           {/* Outer 0%, 25%, 50%, 75%, 100% scale ticks */}

@@ -15,6 +15,7 @@ import {
 import { useI18n } from '../i18n';
 import { type ControllerMode } from '../modbus/registers';
 import {
+  computeEffectiveDemoAnalogs,
   createDefaultDemoWiring,
   type DemoFaultMode,
   type DemoSimConfig,
@@ -68,6 +69,14 @@ export default function DemoControlPanel({
 }: DemoControlPanelProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
+  const [autoAnalogs, setAutoAnalogs] = useState<{ a1: number; a2: number }>(() =>
+    computeEffectiveDemoAnalogs(
+      config.waveform,
+      config.analogInput1Percent,
+      config.analogInput2Percent,
+      Date.now()
+    )
+  );
   const [coilADraft, setCoilADraft] = useState<string>(() =>
     config.coilMaxCurrentA.toFixed(2)
   );
@@ -88,6 +97,33 @@ export default function DemoControlPanel({
       setCoilBDraft(config.coilMaxCurrentB.toFixed(2));
     }
   }, [config.coilMaxCurrentB]);
+
+  useEffect(() => {
+    if (!expanded || config.waveform === 'manual') return;
+    const sync = () => {
+      setAutoAnalogs(
+        computeEffectiveDemoAnalogs(
+          config.waveform,
+          config.analogInput1Percent,
+          config.analogInput2Percent,
+          Date.now()
+        )
+      );
+    };
+    sync();
+    const timer = window.setInterval(sync, 50);
+    return () => window.clearInterval(timer);
+  }, [
+    expanded,
+    config.waveform,
+    config.analogInput1Percent,
+    config.analogInput2Percent,
+  ]);
+
+  const displayedAnalog1 =
+    config.waveform === 'manual' ? config.analogInput1Percent : autoAnalogs.a1;
+  const displayedAnalog2 =
+    config.waveform === 'manual' ? config.analogInput2Percent : autoAnalogs.a2;
 
   const handleCoilMaxChange = (channel: 'A' | 'B', rawStr: string) => {
     if (channel === 'A') setCoilADraft(rawStr);
@@ -417,10 +453,10 @@ export default function DemoControlPanel({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-800/80">
                   <AnalogKnob
                     label={`${t('demo.analog1Label')} (7口)`}
-                    value={config.analogInput1Percent}
+                    value={displayedAnalog1}
                     physicalText={formatAnalogPhysical(
                       deviceValues[0x0006],
-                      wiring.signal1 ? config.analogInput1Percent : 0
+                      wiring.signal1 ? displayedAnalog1 : 0
                     )}
                     accent="sky"
                     disabled={config.waveform !== 'manual'}
@@ -436,10 +472,10 @@ export default function DemoControlPanel({
                   />
                   <AnalogKnob
                     label={`${t('demo.analog2Label')} (8口)`}
-                    value={config.analogInput2Percent}
+                    value={displayedAnalog2}
                     physicalText={formatAnalogPhysical(
                       deviceValues[0x0007],
-                      wiring.signal2 ? config.analogInput2Percent : 0
+                      wiring.signal2 ? displayedAnalog2 : 0
                     )}
                     accent="indigo"
                     disabled={config.waveform !== 'manual'}
@@ -461,10 +497,10 @@ export default function DemoControlPanel({
                       label={t('demo.analogSingleLabel', {
                         terminal: singleAnalogTerminal,
                       })}
-                      value={config.analogInput1Percent}
+                      value={displayedAnalog1}
                       physicalText={formatAnalogPhysical(
                         singleAnalogIsCurrent ? 2 : singleInputSel === 1 ? 1 : 0,
-                        singleAnalogWired ? config.analogInput1Percent : 0
+                        singleAnalogWired ? displayedAnalog1 : 0
                       )}
                       accent="sky"
                       disabled={config.waveform !== 'manual'}
