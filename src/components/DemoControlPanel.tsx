@@ -361,27 +361,31 @@ export default function DemoControlPanel({
           />
 
           {/* Right: External Analog Signals, Waveform & Fault Injection */}
-          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-4">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-sky-400 shrink-0" />
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
-                {t('demo.simEnvTitle')}
-              </h3>
+          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-3.5 space-y-3">
+            {/* Outer Card Header matching left-hand panel */}
+            <div className="flex flex-wrap items-center justify-between gap-2 min-h-7 pb-2.5 border-b border-slate-800/80">
+              <div className="flex items-center gap-2">
+                <Sliders className="w-4 h-4 text-sky-400 shrink-0" />
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+                  {t('demo.simEnvTitle')}
+                </h3>
+              </div>
             </div>
 
-            {/* Waveform selector */}
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-slate-300 font-medium flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5 text-sky-400" />
-                  {t('demo.waveformLabel')}
-                </span>
+            {/* Inner Card 1: External Input Waveform & Analog Signal Sliders */}
+            <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <Activity className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>{t('demo.waveformLabel')}</span>
+                </div>
                 {config.waveform !== 'manual' && (
                   <span className="text-[11px] text-sky-400">
                     {t('demo.waveAutoHint')}
                   </span>
                 )}
               </div>
+
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
@@ -399,26 +403,103 @@ export default function DemoControlPanel({
                     className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
                       config.waveform === wave.id
                         ? 'bg-sky-600 border-sky-500 text-white'
-                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                     }`}
                   >
                     {wave.label}
                   </button>
                 ))}
               </div>
-            </div>
 
-            {/* External Analog Input Sliders */}
-            {mode === 'dual' ? (
-              <div className="space-y-3 pt-1 border-t border-slate-800/80">
-                {/* Signal 1 */}
-                <div className="space-y-1">
+              {/* External Analog Input Sliders */}
+              {mode === 'dual' ? (
+                <div className="space-y-3 pt-3 border-t border-slate-800/80">
+                  {/* Signal 1 */}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-sky-300 font-medium">
+                        {t('demo.analog1Label')} (7口)
+                      </span>
+                      <div className="flex items-center gap-2 font-mono">
+                        {!wiring.signal1 && (
+                          <span className="text-[11px] font-sans text-rose-400">
+                            {t('demo.analogUnwiredWarn')}
+                          </span>
+                        )}
+                        <span className="text-slate-200">
+                          {config.analogInput1Percent}% ·{' '}
+                          {formatAnalogPhysical(
+                            deviceValues[0x0006],
+                            wiring.signal1 ? config.analogInput1Percent : 0
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      disabled={config.waveform !== 'manual'}
+                      value={config.analogInput1Percent}
+                      onChange={(e) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          analogInput1Percent: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full h-5 accent-sky-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    />
+                  </div>
+
+                  {/* Signal 2 */}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-indigo-300 font-medium">
+                        {t('demo.analog2Label')} (8口)
+                      </span>
+                      <div className="flex items-center gap-2 font-mono">
+                        {!wiring.signal2 && (
+                          <span className="text-[11px] font-sans text-rose-400">
+                            {t('demo.analogUnwiredWarn')}
+                          </span>
+                        )}
+                        <span className="text-slate-200">
+                          {config.analogInput2Percent}% ·{' '}
+                          {formatAnalogPhysical(
+                            deviceValues[0x0007],
+                            wiring.signal2 ? config.analogInput2Percent : 0
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      disabled={config.waveform !== 'manual'}
+                      value={config.analogInput2Percent}
+                      onChange={(e) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          analogInput2Percent: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full h-5 accent-indigo-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5 pt-3 border-t border-slate-800/80">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-sky-300 font-medium">
-                      {t('demo.analog1Label')} (7口)
+                      {t('demo.analogSingleLabel', {
+                        terminal: singleAnalogTerminal,
+                      })}
                     </span>
                     <div className="flex items-center gap-2 font-mono">
-                      {!wiring.signal1 && (
+                      {!singleAnalogWired && (
                         <span className="text-[11px] font-sans text-rose-400">
                           {t('demo.analogUnwiredWarn')}
                         </span>
@@ -426,8 +507,8 @@ export default function DemoControlPanel({
                       <span className="text-slate-200">
                         {config.analogInput1Percent}% ·{' '}
                         {formatAnalogPhysical(
-                          deviceValues[0x0006],
-                          wiring.signal1 ? config.analogInput1Percent : 0
+                          singleAnalogIsCurrent ? 2 : singleInputSel === 1 ? 1 : 0,
+                          singleAnalogWired ? config.analogInput1Percent : 0
                         )}
                       </span>
                     </div>
@@ -447,99 +528,22 @@ export default function DemoControlPanel({
                     }
                     className="w-full h-5 accent-sky-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   />
+                  {singleInputSel === 3 && (
+                    <p className="text-[11px] text-amber-400">
+                      {t('demo.analogSingleRs485Hint')}
+                    </p>
+                  )}
                 </div>
+              )}
+            </div>
 
-                {/* Signal 2 */}
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-indigo-300 font-medium">
-                      {t('demo.analog2Label')} (8口)
-                    </span>
-                    <div className="flex items-center gap-2 font-mono">
-                      {!wiring.signal2 && (
-                        <span className="text-[11px] font-sans text-rose-400">
-                          {t('demo.analogUnwiredWarn')}
-                        </span>
-                      )}
-                      <span className="text-slate-200">
-                        {config.analogInput2Percent}% ·{' '}
-                        {formatAnalogPhysical(
-                          deviceValues[0x0007],
-                          wiring.signal2 ? config.analogInput2Percent : 0
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    disabled={config.waveform !== 'manual'}
-                    value={config.analogInput2Percent}
-                    onChange={(e) =>
-                      onChangeConfig((prev) => ({
-                        ...prev,
-                        analogInput2Percent: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full h-5 accent-indigo-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-sky-300 font-medium">
-                    {t('demo.analogSingleLabel', {
-                      terminal: singleAnalogTerminal,
-                    })}
-                  </span>
-                  <div className="flex items-center gap-2 font-mono">
-                    {!singleAnalogWired && (
-                      <span className="text-[11px] font-sans text-rose-400">
-                        {t('demo.analogUnwiredWarn')}
-                      </span>
-                    )}
-                    <span className="text-slate-200">
-                      {config.analogInput1Percent}% ·{' '}
-                      {formatAnalogPhysical(
-                        singleAnalogIsCurrent ? 2 : singleInputSel === 1 ? 1 : 0,
-                        singleAnalogWired ? config.analogInput1Percent : 0
-                      )}
-                    </span>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  disabled={config.waveform !== 'manual'}
-                  value={config.analogInput1Percent}
-                  onChange={(e) =>
-                    onChangeConfig((prev) => ({
-                      ...prev,
-                      analogInput1Percent: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full h-5 accent-sky-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                />
-                {singleInputSel === 3 && (
-                  <p className="text-[11px] text-amber-400">
-                    {t('demo.analogSingleRs485Hint')}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* External Coil Load Max Current */}
-            <div className="space-y-2 pt-2 border-t border-slate-800/80">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Gauge className="w-3.5 h-3.5 text-amber-400" />
+            {/* Inner Card 2: External Coil Load Max Current */}
+            <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <Gauge className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>{t('demo.coilLoadTitle')}</span>
-                </span>
+                </div>
                 <span className="text-[11px] text-slate-400">
                   {t('demo.coilMaxCurrentHint')}
                 </span>
@@ -563,7 +567,7 @@ export default function DemoControlPanel({
                           handleCoilMaxChange('A', e.target.value)
                         }
                         onBlur={() => handleCoilMaxBlur('A')}
-                        className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                        className="w-full h-8 bg-slate-950 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
                       />
                       <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
                         A
@@ -586,7 +590,7 @@ export default function DemoControlPanel({
                           handleCoilMaxChange('B', e.target.value)
                         }
                         onBlur={() => handleCoilMaxBlur('B')}
-                        className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                        className="w-full h-8 bg-slate-950 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
                       />
                       <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
                         A
@@ -609,7 +613,7 @@ export default function DemoControlPanel({
                       value={coilADraft}
                       onChange={(e) => handleCoilMaxChange('A', e.target.value)}
                       onBlur={() => handleCoilMaxBlur('A')}
-                      className="w-full h-8 bg-slate-900 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
+                      className="w-full h-8 bg-slate-950 border border-slate-700 rounded-l-lg px-2.5 text-xs font-mono text-right text-slate-100"
                     />
                     <span className="inline-flex items-center h-8 px-2.5 bg-slate-800 border border-l-0 border-slate-700 rounded-r-lg text-xs text-slate-400">
                       A
@@ -619,10 +623,10 @@ export default function DemoControlPanel({
               )}
             </div>
 
-            {/* Fault Injection */}
-            <div className="space-y-3 pt-2 border-t border-slate-800/80">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                <Zap className="w-3.5 h-3.5 text-rose-400" />
+            {/* Inner Card 3: Load / Bus Fault Injection */}
+            <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-3 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Zap className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{t('demo.faultTitle')}</span>
               </div>
 
@@ -659,7 +663,7 @@ export default function DemoControlPanel({
                 )
               )}
 
-              <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900/90 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
+              <label className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={config.rs485Reversed}
