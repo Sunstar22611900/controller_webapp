@@ -22,6 +22,7 @@ import {
   type DemoWiringState,
   type VirtualModbusClient,
 } from '../modbus/virtualModbusClient';
+import AnalogKnob from './AnalogKnob';
 import VirtualAmplifierPanel from './VirtualAmplifierPanel';
 
 interface DemoControlPanelProps {
@@ -411,125 +412,77 @@ export default function DemoControlPanel({
                 ))}
               </div>
 
-              {/* External Analog Input Sliders */}
+              {/* External Analog Input Knobs */}
               {mode === 'dual' ? (
-                <div className="space-y-3 pt-3 border-t border-slate-800/80">
-                  {/* Signal 1 */}
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-sky-300 font-medium">
-                        {t('demo.analog1Label')} (7口)
-                      </span>
-                      <div className="flex items-center gap-2 font-mono">
-                        {!wiring.signal1 && (
-                          <span className="text-[11px] font-sans text-rose-400">
-                            {t('demo.analogUnwiredWarn')}
-                          </span>
-                        )}
-                        <span className="text-slate-200">
-                          {config.analogInput1Percent}% ·{' '}
-                          {formatAnalogPhysical(
-                            deviceValues[0x0006],
-                            wiring.signal1 ? config.analogInput1Percent : 0
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      disabled={config.waveform !== 'manual'}
-                      value={config.analogInput1Percent}
-                      onChange={(e) =>
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          analogInput1Percent: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full h-5 accent-sky-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                    />
-                  </div>
-
-                  {/* Signal 2 */}
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-indigo-300 font-medium">
-                        {t('demo.analog2Label')} (8口)
-                      </span>
-                      <div className="flex items-center gap-2 font-mono">
-                        {!wiring.signal2 && (
-                          <span className="text-[11px] font-sans text-rose-400">
-                            {t('demo.analogUnwiredWarn')}
-                          </span>
-                        )}
-                        <span className="text-slate-200">
-                          {config.analogInput2Percent}% ·{' '}
-                          {formatAnalogPhysical(
-                            deviceValues[0x0007],
-                            wiring.signal2 ? config.analogInput2Percent : 0
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      disabled={config.waveform !== 'manual'}
-                      value={config.analogInput2Percent}
-                      onChange={(e) =>
-                        onChangeConfig((prev) => ({
-                          ...prev,
-                          analogInput2Percent: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full h-5 accent-indigo-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-1.5 pt-3 border-t border-slate-800/80">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-sky-300 font-medium">
-                      {t('demo.analogSingleLabel', {
-                        terminal: singleAnalogTerminal,
-                      })}
-                    </span>
-                    <div className="flex items-center gap-2 font-mono">
-                      {!singleAnalogWired && (
-                        <span className="text-[11px] font-sans text-rose-400">
-                          {t('demo.analogUnwiredWarn')}
-                        </span>
-                      )}
-                      <span className="text-slate-200">
-                        {config.analogInput1Percent}% ·{' '}
-                        {formatAnalogPhysical(
-                          singleAnalogIsCurrent ? 2 : singleInputSel === 1 ? 1 : 0,
-                          singleAnalogWired ? config.analogInput1Percent : 0
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    disabled={config.waveform !== 'manual'}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-800/80">
+                  <AnalogKnob
+                    label={`${t('demo.analog1Label')} (7口)`}
                     value={config.analogInput1Percent}
-                    onChange={(e) =>
+                    physicalText={formatAnalogPhysical(
+                      deviceValues[0x0006],
+                      wiring.signal1 ? config.analogInput1Percent : 0
+                    )}
+                    accent="sky"
+                    disabled={config.waveform !== 'manual'}
+                    unwiredWarn={
+                      !wiring.signal1 ? t('demo.analogUnwiredWarn') : undefined
+                    }
+                    onChange={(nextVal) =>
                       onChangeConfig((prev) => ({
                         ...prev,
-                        analogInput1Percent: Number(e.target.value),
+                        analogInput1Percent: nextVal,
                       }))
                     }
-                    className="w-full h-5 accent-sky-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   />
+                  <AnalogKnob
+                    label={`${t('demo.analog2Label')} (8口)`}
+                    value={config.analogInput2Percent}
+                    physicalText={formatAnalogPhysical(
+                      deviceValues[0x0007],
+                      wiring.signal2 ? config.analogInput2Percent : 0
+                    )}
+                    accent="indigo"
+                    disabled={config.waveform !== 'manual'}
+                    unwiredWarn={
+                      !wiring.signal2 ? t('demo.analogUnwiredWarn') : undefined
+                    }
+                    onChange={(nextVal) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        analogInput2Percent: nextVal,
+                      }))
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="pt-3 border-t border-slate-800/80 flex flex-col items-center gap-2">
+                  <div className="w-full max-w-xs">
+                    <AnalogKnob
+                      label={t('demo.analogSingleLabel', {
+                        terminal: singleAnalogTerminal,
+                      })}
+                      value={config.analogInput1Percent}
+                      physicalText={formatAnalogPhysical(
+                        singleAnalogIsCurrent ? 2 : singleInputSel === 1 ? 1 : 0,
+                        singleAnalogWired ? config.analogInput1Percent : 0
+                      )}
+                      accent="sky"
+                      disabled={config.waveform !== 'manual'}
+                      unwiredWarn={
+                        !singleAnalogWired
+                          ? t('demo.analogUnwiredWarn')
+                          : undefined
+                      }
+                      onChange={(nextVal) =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          analogInput1Percent: nextVal,
+                        }))
+                      }
+                    />
+                  </div>
                   {singleInputSel === 3 && (
-                    <p className="text-[11px] text-amber-400">
+                    <p className="text-[11px] text-amber-400 text-center">
                       {t('demo.analogSingleRs485Hint')}
                     </p>
                   )}

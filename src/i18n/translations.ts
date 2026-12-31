@@ -432,6 +432,8 @@ export const zhTW = {
   'demo.analogUnwiredWarn': '線路未接，信號無法輸入',
   'demo.analogSingleRs485Hint':
     '目前 0003H 選擇 RS-485，請改用下方 485 控制滑桿或將 0003H 切回類比',
+  'demo.knobDecHint': '逆時針減少（按住可持續轉動）',
+  'demo.knobIncHint': '順時針增加（按住可持續轉動）',
   'demo.faultTitle': '負載 / 通訊故障注入',
   'demo.faultGroupA': 'A 組負載狀態',
   'demo.faultGroupB': 'B 組負載狀態',
@@ -937,6 +939,8 @@ export const zhCN: TranslationDictionary = {
   'demo.analogUnwiredWarn': '线路未接，信号无法输入',
   'demo.analogSingleRs485Hint':
     '当前 0003H 选择 RS-485，请改用下方 485 控制滑块或将 0003H 切回模拟',
+  'demo.knobDecHint': '逆时针减少（按住可持续转动）',
+  'demo.knobIncHint': '顺时针增加（按住可持续转动）',
   'demo.faultTitle': '负载 / 通信故障注入',
   'demo.faultGroupA': 'A 组负载状态',
   'demo.faultGroupB': 'B 组负载状态',
@@ -1442,6 +1446,8 @@ export const en: TranslationDictionary = {
   'demo.analogUnwiredWarn': 'Wire disconnected; no signal',
   'demo.analogSingleRs485Hint':
     '0003H is set to RS-485; use the 485 slider below or switch 0003H to analog',
+  'demo.knobDecHint': 'Turn CCW to decrease (hold for continuous)',
+  'demo.knobIncHint': 'Turn CW to increase (hold for continuous)',
   'demo.faultTitle': 'Load / Bus Fault Injection',
   'demo.faultGroupA': 'Group A Fault',
   'demo.faultGroupB': 'Group B Fault',
